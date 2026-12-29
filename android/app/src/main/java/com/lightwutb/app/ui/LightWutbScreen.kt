@@ -53,6 +53,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -88,6 +89,7 @@ fun LightWutbScreen(
     var progress by remember { mutableIntStateOf(0) }
     var pageTitle by remember { mutableStateOf("LIGHT WUTB") }
     var showStatsPanel by remember { mutableStateOf(false) }
+    var webViewGeneration by remember { mutableIntStateOf(0) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
 
     LaunchedEffect(isForeground) {
@@ -124,17 +126,26 @@ fun LightWutbScreen(
         label = "indicatorGlow"
     )
 
-    val webView = remember {
+    val webView = remember(webViewGeneration) {
         createWutbWebView(
             context = context,
             statsStore = statsStore,
             onProgressChanged = { progress = it },
-            onPageTitleChanged = { pageTitle = it }
+            onPageTitleChanged = { pageTitle = it },
+            onRendererGone = { webViewGeneration += 1 }
         ).also { webViewRef = it }
     }
 
-    DisposableEffect(Unit) {
-        onDispose { webView.destroy() }
+    DisposableEffect(webView) {
+        onDispose {
+            // Only clear the ref if it still points at this instance; a renderer-gone
+            // recreation already assigned the replacement WebView.
+            if (webViewRef === webView) webViewRef = null
+            runCatching {
+                (webView.parent as? android.view.ViewGroup)?.removeView(webView)
+                webView.destroy()
+            }
+        }
     }
 
     BackHandler(enabled = true) {
@@ -407,12 +418,14 @@ fun LightWutbScreen(
             }
         }
 
-        AndroidView(
-            factory = { webView },
-            modifier = Modifier
-                .fillMaxSize()
-                .weight(1f)
-        )
+        key(webViewGeneration) {
+            AndroidView(
+                factory = { webView },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .weight(1f)
+            )
+        }
     }
 }
 

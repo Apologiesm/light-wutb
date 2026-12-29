@@ -8,6 +8,7 @@ import android.util.Log
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -51,7 +52,8 @@ fun createWutbWebView(
     context: Context,
     statsStore: UsageStatsStore,
     onProgressChanged: (Int) -> Unit,
-    onPageTitleChanged: (String) -> Unit
+    onPageTitleChanged: (String) -> Unit,
+    onRendererGone: () -> Unit
 ): WebView {
     val cleanScript = runCatching {
         context.assets.open("youtube_clean.js").bufferedReader().use { it.readText() }
@@ -173,6 +175,17 @@ fun createWutbWebView(
             override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
                 super.doUpdateVisitedHistory(view, url, isReload)
                 updateUrl(url)
+            }
+
+            /**
+             * A killed WebView renderer would otherwise terminate the whole app. Return true
+             * to keep the process alive and let the UI recreate the WebView instance.
+             */
+            override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
+                // didCrash() is API 26; avoid rendererPriorityAtExit() (API 28) for minSdk 26 safety.
+                Log.w(TAG, "WebView renderer gone (crashed=${detail?.didCrash()}); recreating WebView")
+                onRendererGone()
+                return true
             }
         }
 

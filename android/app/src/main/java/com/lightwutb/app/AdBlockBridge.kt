@@ -15,6 +15,9 @@ object AdBlockBridge {
     private var nativeLoaded = false
 
     @Volatile
+    private var loadAttempted = false
+
+    @Volatile
     private var engineReady = false
 
     private val fallbackBlockedHosts = setOf(
@@ -41,26 +44,31 @@ object AdBlockBridge {
         "/youtubei/v1/log_event"
     )
 
-    init {
-        nativeLoaded = try {
-            System.loadLibrary("light_wutb_adblock")
-            true
-        } catch (e: UnsatisfiedLinkError) {
-            Log.w(TAG, "Rust library not found yet; using fallback blocker. Build rust-adblock with cargo-ndk.")
-            false
-        }
-    }
-
     val isUsingRustEngine: Boolean
         get() = nativeLoaded && engineReady
 
+    /**
+     * Loads the native library and builds the engine. Must be called from a background
+     * thread (MainActivity runs it on Dispatchers.IO) so the UI thread never blocks on
+     * System.loadLibrary or filter parsing.
+     */
     @Synchronized
     fun initialize(context: Context) {
+        if (engineReady) return
+        if (!loadAttempted) {
+            loadAttempted = true
+            nativeLoaded = try {
+                System.loadLibrary("light_wutb_adblock")
+                true
+            } catch (e: UnsatisfiedLinkError) {
+                Log.w(TAG, "Rust library not found yet; using fallback blocker. Build rust-adblock with cargo-ndk.")
+                false
+            }
+        }
         if (!nativeLoaded) {
             Log.w(TAG, "Rust library not loaded; using fallback blocker")
             return
         }
-        if (engineReady) return
         runCatching {
             val rules = context.assets.open("filters.txt").bufferedReader().use { it.readText() }
             val ready = nativeInit(rules)
