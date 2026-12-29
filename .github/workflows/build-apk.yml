@@ -43,9 +43,9 @@ jobs:
         with:
           gradle-version: "8.10.2"
 
-      - name: Build per-CPU & Universal Debug APKs
+      - name: Build per-CPU & Universal Release APKs
         working-directory: android
-        run: gradle assembleDebug
+        run: gradle assembleRelease
 
       - name: Verify all 4 native .so libraries are packed in the APKs
         run: bash .github/scripts/verify-apks.sh
@@ -67,12 +67,12 @@ jobs:
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -camera-front none
           script: bash .github/scripts/emulator-smoke-test.sh
 
-      - name: Upload Light Wutb APKs (per-CPU + Universal)
+      - name: Upload Light Wutb Release APKs (per-CPU + Universal)
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Light-Wutb-APKs
-          path: android/app/build/outputs/apk/debug/*.apk
+          name: Light-Wutb-v1.0.0-Release-APKs
+          path: android/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
 
       - name: Upload emulator smoke test artifacts (screenshot + logcat)

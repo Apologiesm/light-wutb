@@ -12,8 +12,8 @@ android {
         applicationId = "com.lightwutb.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "0.6.0"
+        versionCode = 1
+        versionName = "1.0.0"
     }
 
     // Generates ultra-light per-CPU APKs AND one universal APK for any device
@@ -30,6 +30,8 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+            // Signed so the release APK installs directly (sideload-ready).
+            signingConfig = signingConfigs.getByName("debug")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

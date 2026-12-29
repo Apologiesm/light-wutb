@@ -2,7 +2,7 @@
 # Runs inside reactivecircus/android-emulator-runner on the booted emulator.
 set -uo pipefail
 
-APK="android/app/build/outputs/apk/debug/app-x86_64-debug.apk"
+APK="android/app/build/outputs/apk/release/app-x86_64-release.apk"
 PKG="com.lightwutb.app"
 OUT="emulator-artifacts"
 mkdir -p "$OUT"
@@ -74,14 +74,19 @@ else
   fail "WebView did not finish loading YouTube"
 fi
 
-echo "== Checking persisted usage stats via run-as =="
-STATS="$(adb shell run-as "$PKG" cat shared_prefs/light_wutb_stats.xml 2>/dev/null | tr -d '\r' || true)"
-echo "$STATS" > "$OUT/stats.xml"
-if echo "$STATS" | grep -qE 'name="screen_seconds" value="[1-9][0-9]*"'; then
+echo "== Checking usage stats via logcat =="
+if grep -qE "LightWutbStats.*Screen time tracked:" "$OUT/logcat.txt"; then
   echo "PASS: foreground screen time is being tracked"
 else
-  echo "$STATS"
-  fail "screen time was not tracked in SharedPreferences"
+  # Best-effort fallback for debuggable builds.
+  STATS="$(adb shell run-as "$PKG" cat shared_prefs/light_wutb_stats.xml 2>/dev/null | tr -d '\r' || true)"
+  echo "$STATS" > "$OUT/stats.xml"
+  if echo "$STATS" | grep -qE 'name="screen_seconds" value="[1-9][0-9]*"'; then
+    echo "PASS: foreground screen time is being tracked (prefs)"
+  else
+    echo "$STATS"
+    fail "screen time was not tracked"
+  fi
 fi
 
 echo "== Verifying video & Shorts tracking via WebView DevTools Protocol =="
@@ -90,17 +95,20 @@ CDP_VENV="/tmp/light-wutb-cdp-venv"
 python3 -m venv "$CDP_VENV" || fail "python venv creation failed"
 "$CDP_VENV/bin/pip" install --quiet websocket-client || fail "pip install websocket-client failed"
 "$CDP_VENV/bin/python" .github/scripts/verify-watch-stats.py || fail "watch stats CDP verification failed"
-sleep 1
+sleep 2
 adb logcat -d -v threadtime > "$OUT/logcat.txt" || true
 STATS2="$(adb shell run-as "$PKG" cat shared_prefs/light_wutb_stats.xml 2>/dev/null | tr -d '\r' || true)"
 echo "$STATS2" > "$OUT/stats-after-watch.xml"
-if echo "$STATS2" | grep -qE 'name="videos_watched" value="[1-9][0-9]*"' \
-   && echo "$STATS2" | grep -qE 'name="shorts_watched" value="[1-9][0-9]*"'; then
+if grep -qE "LightWutbWebView.*Tracked video: smokevid0001" "$OUT/logcat.txt" \
+   && grep -qE "LightWutbWebView.*Tracked short: smokeshort0002" "$OUT/logcat.txt"; then
   echo "PASS: videos_watched and shorts_watched tracked via youtube_clean.js -> LightWutbTracker"
+elif echo "$STATS2" | grep -qE 'name="videos_watched" value="[1-9][0-9]*"' \
+   && echo "$STATS2" | grep -qE 'name="shorts_watched" value="[1-9][0-9]*"'; then
+  echo "PASS: videos_watched and shorts_watched tracked (prefs fallback)"
 else
   echo "$STATS2"
   grep -nE "LightWutbWebView" "$OUT/logcat.txt" || true
-  fail "video/Shorts watch stats were not persisted"
+  fail "video/Shorts watch stats were not tracked"
 fi
 
 if grep -qE "LightWutbWebView.*Blocked ad/tracker request" "$OUT/logcat.txt"; then

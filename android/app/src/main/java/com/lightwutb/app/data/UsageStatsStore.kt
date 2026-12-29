@@ -1,6 +1,7 @@
 package com.lightwutb.app.data
 
 import android.content.Context
+import android.util.Log
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -73,6 +74,9 @@ class UsageStatsStore(context: Context) {
         val next = _stats.value.screenTimeSeconds + 1L
         prefs.edit().putLong(KEY_SCREEN_SECONDS, next).apply()
         _stats.value = _stats.value.copy(screenTimeSeconds = next)
+        if (next == 1L || next % 15L == 0L) {
+            Log.i(TAG, "Screen time tracked: ${next}s")
+        }
     }
 
     @Synchronized
@@ -132,6 +136,7 @@ class UsageStatsStore(context: Context) {
     }
 
     companion object {
+        private const val TAG = "LightWutbStats"
         private const val KEY_DATE = "date_key"
         private const val KEY_SCREEN_SECONDS = "screen_seconds"
         private const val KEY_VIDEOS = "videos_watched"

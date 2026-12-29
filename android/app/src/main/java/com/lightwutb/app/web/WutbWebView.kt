@@ -41,7 +41,7 @@ private fun emptyResponse(): WebResourceResponse = WebResourceResponse(
     ByteArrayInputStream(ByteArray(0))
 )
 
-private class TrackerJsBridge(
+internal class TrackerJsBridge(
     private val statsStore: UsageStatsStore,
     private val routeCallback: (String) -> Unit
 ) {
@@ -71,7 +71,7 @@ private class TrackerJsBridge(
 }
 
 /** Receives playback state from youtube_clean.js (called on the WebView JavaBridge thread). */
-private class MediaJsBridge {
+internal class MediaJsBridge {
     @JavascriptInterface
     fun onMediaState(
         title: String?,

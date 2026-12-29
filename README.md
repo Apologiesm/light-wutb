@@ -19,12 +19,12 @@ The build outputs both ultra-light per-chip APKs and one universal APK:
 - **Built-in Download (Video & Audio)** — the **DOWNLOAD** dock action lights up on `/watch?v=` and `/shorts/` pages and opens a sharp obsidian sheet with VIDEO (best muxed MP4 up to 1080p) and AUDIO (best M4A/M4A+ audio) choices. Streams are resolved on-device with [NewPipeExtractor](https://github.com/TeamNewPipe/NewPipeExtractor) (`v0.26.5`) and handed to Android's `DownloadManager`, which writes the finished file to `Downloads/LightWutb/` and shows progress/completion in the notification shade. No download is proxied through the app process.
   - **License note:** NewPipeExtractor is licensed under GPLv3; it is bundled as an unmodified Maven dependency from JitPack.
 - **Generated Launcher Icon** — transparent obsidian prism + cobalt beam icon (`design/light-wutb-icon-transparent.png`) produced by `design/prepare_icons.py` using border-connected flood-fill background removal with alpha feathering and color bleed (zero black halo), plus adaptive foreground/background/monochrome layers, themed icon silhouette, and legacy mipmaps from `mdpi` to `xxxhdpi`.
-- **Automated GitHub Actions APK Builder** (`.github/workflows/build-apk.yml`) — push to GitHub and download the compiled APKs straight from the **Actions** tab.
+- **Automated GitHub Actions APK Builder** (`.github/workflows/build-apk.yml`) — push to GitHub and download the signed release APKs straight from the **Actions** tab.
 
 ## Option 1: Build Automatically on GitHub (Easiest)
 1. Push this folder (including `.github/workflows/build-apk.yml`) to a GitHub repo.
 2. Open the **Actions** tab and wait for **Build Light Wutb APK** to finish.
-3. Download **`Light-Wutb-APKs`** from Artifacts and install `app-arm64-v8a-debug.apk` on your Meizu Lucky 08 (or `app-universal-debug.apk` if sharing with unknown devices).
+3. Download **`Light-Wutb-v1.0.0-Release-APKs`** from Artifacts and install `app-arm64-v8a-release.apk` on your Meizu Lucky 08 (or `app-universal-release.apk` if sharing with unknown devices).
 
 ## Option 2: Build Locally
 ```bash
@@ -33,4 +33,4 @@ cargo install cargo-ndk
 cd rust-adblock
 cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 -t x86 -o ../android/app/src/main/jniLibs build --release
 ```
-Then open `android/` in Android Studio or run `gradle assembleDebug`.
+Then open `android/` in Android Studio or run `gradle assembleRelease`.
