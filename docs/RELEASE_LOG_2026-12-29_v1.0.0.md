@@ -189,21 +189,118 @@ Downloaded locally to:
 - `1a2448544d7735b67a6dba48a1d0a3f456ca0ca27074c7ec6c9c0c77ce440651`  `app-x86-release.apk`
 - `ea0f23bcc34a0da24311ebd55faf55f301aa5cf7663a6c1df64f31d0009d82cc`  `app-x86_64-release.apk`
 
-## GitHub release publication
+## GitHub release publication (initial v1.0.0 build, run 52588984350 / commit 1ce8cbd)
 
-- Git tag: 1.0.0 (points to 1ce8cbdeca5fbaf96bf98cf59bc38d8caa4b0f5a)
+- Git tag: `v1.0.0` (points to `1ce8cbdeca5fbaf96bf98cf59bc38d8caa4b0f5a` / `1ce8cbd`)
 - GitHub release: https://github.com/Apologiesm/light-wutb/releases/tag/v1.0.0
-- Release assets uploaded:
-  - pp-arm64-v8a-release.apk (primary for Meizu Lucky 08)
-  - pp-armeabi-v7a-release.apk
-  - pp-x86_64-release.apk
-  - pp-x86-release.apk
-  - pp-universal-release.apk
-  - smoke-screenshot.png (CI emulator smoke-test evidence)
+- Initial release assets uploaded from run `52588984350` (commit `1ce8cbd`):
+  - `app-arm64-v8a-release.apk` (primary for Meizu Lucky 08)
+  - `app-armeabi-v7a-release.apk`
+  - `app-x86_64-release.apk`
+  - `app-x86-release.apk`
+  - `app-universal-release.apk`
+  - `smoke-screenshot.png` (CI emulator smoke-test evidence)
+- These initial v1.0.0 APK assets were later replaced by the newer follow-up fix build (see "Follow-up fix pass" below) and old APK assets were removed per the "only keep the new latest APK" cleanup request.
+
+## Follow-up fix pass (user-reported issues after v1.0.0 publish)
+
+### User-reported issues
+1. **PiP pause loop:** "In picture-in-picture mode, when I'm playing the video, I go home screen in picture-in-picture mode, it pauses. I click it play again on the picture-in-picture, it pauses again. It keeps pausing it."
+2. **Voice search missing:** "On the app, on YouTube, why can't I search by voice? Search with your voice needs to be working."
+3. **Home navigation kills playback / browsing UX:** pressing Home while watching should not hard-reset to home and kill playback; wanted YouTube-like behavior (keep playing / miniplayer-friendly), plus better in-app browsing behavior.
+4. **Chrome clutter while scrolling:** top "YouTube" strip and bottom dock (Video/YouTube/Home/Reload/Download/Stats) should hide while scrolling/browsing and reappear when appropriate.
+
+### Root causes / fix decisions
+- **PiP pause root cause (WebView):** WebView was pausing HTML5 media on window visibility changes during PiP/background transitions. Fix: override `onWindowVisibilityChanged(...)` in `WutbWebView` to keep media alive (`super.onWindowVisibilityChanged(View.VISIBLE)` when not actually destroyed).
+- **PiP pause root cause (lifecycle):** on Android 12+ auto-enter PiP, `onUserLeaveHint()` can be followed by lifecycle transitions where `onStop()` could pause playback. Fix: mark an expected auto-PiP transition in `onUserLeaveHint()` (`pipEnterRequested` + timestamp) and skip pause in `onStop()` while in-PiP / entering PiP / config-changing; clear the flag in `onResume()`.
+- **YouTube self-pause hardening:** JS now also spoofs `document.hasFocus()` to true and swallows `pagehide`/`freeze` in capture phase when a media element exists, reducing site-initiated pause during background/PiP.
+- **Voice search:** YouTube voice search uses WebView permission requests for audio capture. Fix: add `RECORD_AUDIO` manifest permission and handle `WebChromeClient.onPermissionRequest()` for trusted YouTube/Google origins by requesting Android runtime `RECORD_AUDIO` and granting `PermissionRequest.RESOURCE_AUDIO_CAPTURE` when allowed.
+- **Home kills playback:** old dock Home action always did `webView.loadUrl(mode.homeUrl)` (hard navigation). Fix: when already on YouTube/YouTube Music, use SPA navigation by clicking the site's Home link via JS (`evaluateJavascript`) so YouTube's in-page miniplayer behavior can keep the current media playing; fallback to `/` or hard load only outside YouTube.
+- **Chrome visibility:** make top status strip / bottom dock auto-hide on downward scroll and reappear on upward scroll or when near top; keep visible in PiP/fullscreen rules and when stats/download overlays are open.
+
+### Detailed code changes (commit `57cc0b6`)
+
+#### `android/app/src/main/java/com/lightwutb/app/web/WutbWebView.kt`
+- Added `onScroll: (scrollY: Int, oldScrollY: Int) -> Unit = { _, _ -> }` callback parameter.
+- Added `setOnScrollChangeListener { ... onScroll(scrollY, oldScrollY) }` for UI chrome auto-hide.
+- Overrode `onWindowVisibilityChanged(visibility)` to keep WebView media alive during background/PiP visibility transitions:
+  - if `visibility != View.VISIBLE` and view is not finishing/destroyed, call `super.onWindowVisibilityChanged(View.VISIBLE)`.
+- Added `hostIsAllowedForMicrophone(url)` allowlist (`m.youtube.com`, `music.youtube.com`, `youtube.com`, `www.youtube.com`, `google.com`, `www.google.com`, `accounts.google.com`) for voice-search permission requests.
+- In `WebChromeClient.onPermissionRequest(...)`: grant only `RESOURCE_AUDIO_CAPTURE` for trusted origins via `onMicrophonePermissionRequest` callback; deny untrusted/unsupported requests.
+
+#### `android/app/src/main/java/com/lightwutb/app/MainActivity.kt`
+- Added `pipAutoEnterRequestedAtMs` guard.
+- `onUserLeaveHint()`: when API 31+ and media is playing/has media, mark `pipEnterRequested = true` and `pipAutoEnterRequestedAtMs = SystemClock.elapsedRealtime()` before system auto-enter PiP.
+- `onResume()`: clears stale `pipEnterRequested` flag when not in PiP.
+- `onStop()`: computes `autoPipTransitionPending` (recent auto-enter request within 1500ms, API 31+, playing/has media, not finishing) and skips `pauseForBackground()` during PiP/auto-PiP/config-change transitions.
+- Preserved "never pause WebView media in onPause()" (only cookie flush).
+
+#### `android/app/src/main/assets/youtube_clean.js`
+- Added `window.__lightWutbHasActiveMediaElement()` helper.
+- Hardened visibility/focus spoofing:
+  - `document.hasFocus()` spoof returns `true` when page hidden or active media exists.
+  - capture-phase listeners swallow `pagehide` and `freeze` when active media exists.
+  - existing `visibilitychange` / `webkitvisibilitychange` capture suppression retained.
+
+#### `android/app/src/main/java/com/lightwutb/app/ui/LightWutbScreen.kt`
+- Added `RECORD_AUDIO` runtime permission flow:
+  - `pendingMicWebRequest` + `ActivityResultContracts.RequestPermission()` launcher.
+  - grants/denies WebView microphone permission request based on Android permission result.
+  - denies pending request on dispose.
+- Wired WebView `onMicrophonePermissionRequest` to request/grant microphone for voice search.
+- Added scroll-driven chrome auto-hide state (`scrollChromeVisible`) and wired `onScroll` callback:
+  - near top (`<= 24px`) => show
+  - scroll down (`dy > 14`) => hide
+  - scroll up (`dy < -14`) => show
+- `dockVisible` now also depends on scroll chrome visibility (but remains visible when stats/download overlays are open; hidden in fullscreen/PiP).
+- Dock Home action now uses SPA navigation on YouTube/YouTube Music to preserve in-page miniplayer playback:
+  - JS clicks `ytm-pivot-bar-item-renderer a[href="/"]` (or equivalent home link) when present.
+  - falls back to `window.location.href='/'` inside YouTube pages.
+  - uses hard `loadUrl(mode.homeUrl)` only outside YouTube hosts.
+- Mode switch/reset/renderer-recovery/back paths reset chrome visibility appropriately.
+
+#### `android/app/src/main/AndroidManifest.xml`
+- Added `<uses-permission android:name="android.permission.RECORD_AUDIO" />` for YouTube voice search.
+
+#### `android/app/build.gradle.kts`
+- Bumped `versionCode` from `2` to `3` (kept `versionName = "1.0.0"`).
+
+### Follow-up CI / verification (green)
+
+- Pushed commit: `57cc0b6` (`Fix PiP pause, voice search, and browsing chrome behavior`) to `main`.
+- GitHub Actions run: **`52597176538`** (success)
+  - URL: https://github.com/Apologiesm/light-wutb/actions/runs/52597176538
+  - Workflow: `Build Light Wutb APK`
+  - Head SHA: `57cc0b62ee9b6d937453fa2ea4637fbcf607091f`
+  - Build duration (job): 8m41s
+
+#### CI steps passed (run 52597176538)
+- Rust adblock build for all 4 ABIs (arm64-v8a, armeabi-v7a, x86_64, x86)
+- `assembleRelease` (R8 minify + resource shrink) for per-CPU + universal APKs
+- APK native library verification: `PASS: all 4 ABI native libraries are packed in the per-ABI and universal APKs`
+- Emulator smoke test (API 35 x86_64, release APK): launch/install/health checks passed
+- Uploaded artifacts: `Light-Wutb-v1.0.0-Release-APKs`, `Emulator-Smoke-Test`
+
+## Final release publication state (latest APK only)
+
+Per user request ("delete any old debug or any other APKs. Only keep the new latest APK"):
+
+- Deleted local old APK artifact folders: `artifacts/`, `artifacts-v1.0.0-release-52588984350/`.
+- Deleted old release APK assets from old GitHub releases:
+  - `v0.3.0`: removed all debug APK assets (`app-arm64-v8a-debug.apk`, `app-armeabi-v7a-debug.apk`, `app-universal-debug.apk`, `app-x86-debug.apk`, `app-x86_64-debug.apk`)
+  - `v0.4.0`: removed `app-arm64-v8a-release.apk`
+- Deleted old v1.0.0 release assets before republish (old APK assets from run `52588984350` and `smoke-screenshot.png`).
+- Downloaded latest green CI release artifact `Light-Wutb-v1.0.0-Release-APKs` from run `52597176538` and published only the Meizu Lucky 08 APK.
+
+### Final published release asset (only one)
+- Release: https://github.com/Apologiesm/light-wutb/releases/tag/v1.0.0
+- Asset: `app-arm64-v8a-release.apk` (4,561,440 bytes)
+- SHA-256: `91B11CF72F412B1567191B93A2E1D25AD6F605AB41371DAE8831CF495605EA49`
+- Source CI run: https://github.com/Apologiesm/light-wutb/actions/runs/52597176538 (commit `57cc0b6`)
 
 ## Notes / caveats
 
-- This is a **release build type** APK (`assembleRelease`, minified/shrunk) signed with the debug signing config for sideload installability (no private Play Store keystore in repo). It is not a debug APK build variant.
-- The emulator smoke test validates launch/alive/no-crash + core adblock/page-load/stats signals in CI. Real-device behavior (especially PiP transitions, OEM media policies, and download UX on physical Meizu Lucky 08) should still be sanity-checked on-device after install.
-- The smoke test's `stats-after-watch.xml` can be empty for release/non-debuggable contexts; the CI smoke gate uses logcat-based checks (which passed).
+- This is a **release build type** APK (`assembleRelease`, minified/shrunk) signed with the debug signing config for sideload installability (no private Play Store keystore in repo). It is **not** a debug APK build variant.
+- The GitHub tag `v1.0.0` points to the original v1.0.0 commit (`1ce8cbd`), but the published release APK asset was updated to the latest green fix build from `57cc0b6` (run `52597176538`) per the follow-up fixes and "latest APK only" request.
+- The emulator smoke test validates launch/alive/no-crash + core adblock/page-load/stats signals in CI. Real-device behavior (especially PiP transitions, OEM media policies, voice-search microphone prompt flow, and download UX on physical Meizu Lucky 08) should still be sanity-checked on-device after install.
 - No local Android emulator/device run was performed in this environment; CI is the source of build+smoke verification for this pass.
