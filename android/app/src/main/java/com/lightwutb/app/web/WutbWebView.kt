@@ -250,13 +250,12 @@ fun createWutbWebView(
                 retryScheduled = true
                 mainFrameRetryCount++
                 val attempt = mainFrameRetryCount
-                view.postDelayed({
+                val targetView = view
+                targetView.postDelayed({
                     retryScheduled = false
                     try {
-                        if (!view.isDestroyed) {
-                            Log.i(TAG, "Retrying main frame load ($attempt/$MAX_MAIN_FRAME_RETRIES): $failedUrl")
-                            view.loadUrl(failedUrl)
-                        }
+                        Log.i(TAG, "Retrying main frame load ($attempt/$MAX_MAIN_FRAME_RETRIES): $failedUrl")
+                        targetView.loadUrl(failedUrl)
                     } catch (t: Throwable) {
                         Log.w(TAG, "Main frame retry failed", t)
                     }
