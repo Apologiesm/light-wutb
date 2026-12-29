@@ -16,6 +16,9 @@
         get: () => 'visible',
         configurable: true,
       });
+      Document.prototype.hasFocus = function () {
+        return true;
+      };
     } catch (_) {}
     try {
       const swallowVisibilityChange = (e) => {
@@ -25,6 +28,9 @@
       // so the page never sees a background transition while Light Wutb is hidden.
       window.addEventListener('visibilitychange', swallowVisibilityChange, true);
       document.addEventListener('visibilitychange', swallowVisibilityChange, true);
+      window.addEventListener('pagehide', swallowVisibilityChange, true);
+      window.addEventListener('freeze', swallowVisibilityChange, true);
+      document.addEventListener('freeze', swallowVisibilityChange, true);
     } catch (_) {}
 
     // Hide common mobile YouTube ad slots and promo banners cleanly

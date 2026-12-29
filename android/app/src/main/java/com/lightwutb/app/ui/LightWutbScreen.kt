@@ -146,7 +146,8 @@ fun LightWutbScreen(
     var fullscreenCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
 
     val isFullscreenVideo = fullscreenView != null
-    val dockVisible = !inPipMode && !isFullscreenVideo
+    val scrollChromeVisible = remember { mutableStateOf(true) }
+    val dockVisible = !inPipMode && !isFullscreenVideo && (scrollChromeVisible.value || showStatsPanel || showDownloadSheet)
     val downloadableUrl = remember(currentUrl) { MediaDownloader.downloadableUrl(currentUrl) }
 
     // Debug-only linkage self-test for the download extractor (emulator smoke test hook).
@@ -241,6 +242,23 @@ fun LightWutbScreen(
         }
     }
 
+    val pendingMicWebRequest = remember { mutableStateOf<android.webkit.PermissionRequest?>(null) }
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val req = pendingMicWebRequest.value
+        pendingMicWebRequest.value = null
+        if (granted && req != null) {
+            runCatching {
+                req.grant(arrayOf(android.webkit.PermissionRequest.RESOURCE_AUDIO_CAPTURE))
+            }.onFailure {
+                runCatching { req.deny() }
+            }
+        } else {
+            runCatching { req?.deny() }
+        }
+    }
+
     fun enqueueWithPermission(option: DownloadOption, title: String) {
         val needsLegacyStoragePermission =
             Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
@@ -302,6 +320,7 @@ fun LightWutbScreen(
         if (webViewGeneration > 0) {
             showStatsPanel = false
             showDownloadSheet = false
+            scrollChromeVisible.value = true
         }
         fullscreenView = null
         fullscreenCallback = null
@@ -365,13 +384,48 @@ fun LightWutbScreen(
             onProgressChanged = { progress = it },
             onPageTitleChanged = { pageTitle = it.ifBlank { "Light Wutb" } },
             onRendererGone = { webViewGeneration += 1 },
-            onUrlChanged = { url -> currentUrl = url },
+            onUrlChanged = { url ->
+                currentUrl = url
+                scrollChromeVisible.value = true
+            },
             onFullscreenViewChanged = { view, callback ->
                 fullscreenView = view
                 fullscreenCallback = callback
                 if (view != null) {
                     showStatsPanel = false
                     showDownloadSheet = false
+                }
+            },
+            onMicrophonePermissionRequest = { request ->
+                if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+                    PackageManager.PERMISSION_GRANTED
+                ) {
+                    runCatching {
+                        request.grant(arrayOf(android.webkit.PermissionRequest.RESOURCE_AUDIO_CAPTURE))
+                    }.onFailure {
+                        runCatching { request.deny() }
+                    }
+                } else {
+                    pendingMicWebRequest.value = request
+                    runCatching {
+                        micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                    }.onFailure {
+                        pendingMicWebRequest.value = null
+                        runCatching { request.deny() }
+                    }
+                }
+            },
+            onScroll = { scrollY, oldScrollY ->
+                val dy = scrollY - oldScrollY
+                val atTop = scrollY <= 24
+                val next = when {
+                    atTop -> true
+                    dy > 14 -> false
+                    dy < -14 -> true
+                    else -> scrollChromeVisible.value
+                }
+                if (next != scrollChromeVisible.value) {
+                    scrollChromeVisible.value = next
                 }
             }
         ).also { webViewRef = it }
@@ -409,7 +463,10 @@ fun LightWutbScreen(
             }
             showDownloadSheet -> showDownloadSheet = false
             showStatsPanel -> showStatsPanel = false
-            webViewRef?.canGoBack() == true -> webViewRef?.goBack()
+            webViewRef?.canGoBack() == true -> {
+                scrollChromeVisible.value = true
+                webViewRef?.goBack()
+            }
         }
     }
 
@@ -422,7 +479,7 @@ fun LightWutbScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Obsidian)
-                .then(if (dockVisible) Modifier.statusBarsPadding() else Modifier)
+                .then(if (!inPipMode && !isFullscreenVideo) Modifier.statusBarsPadding() else Modifier)
         ) {
             AnimatedVisibility(
                 visible = dockVisible,
@@ -509,10 +566,38 @@ fun LightWutbScreen(
                             settings.lastMode = next
                             showStatsPanel = false
                             showDownloadSheet = false
+                            scrollChromeVisible.value = true
                             webViewRef?.loadUrl(next.homeUrl)
                         }
                     },
-                    onHome = { webViewRef?.loadUrl(mode.homeUrl) },
+                    onHome = {
+                        showStatsPanel = false
+                        showDownloadSheet = false
+                        scrollChromeVisible.value = true
+                        val wv = webViewRef
+                        if (wv != null) {
+                            val onYouTube = currentUrl.startsWith("https://m.youtube.com") ||
+                                currentUrl.startsWith("https://music.youtube.com")
+                            if (onYouTube) {
+                                // SPA navigation keeps YouTube's in-page miniplayer alive when a
+                                // video is playing (instead of hard-loading home and killing playback).
+                                wv.evaluateJavascript(
+                                    """
+                                    (function(){
+                                      try {
+                                        var home = document.querySelector('ytm-pivot-bar-item-renderer a[href="/"], a[href="/"][aria-label="Home"], a[href="/"]');
+                                        if (home) { home.click(); return; }
+                                      } catch(_){}
+                                      try { window.location.href = '/'; } catch(_){}
+                                    })();
+                                    """.trimIndent(),
+                                    null
+                                )
+                            } else {
+                                wv.loadUrl(mode.homeUrl)
+                            }
+                        }
+                    },
                     onToggleStats = {
                         val next = !showStatsPanel
                         showStatsPanel = next

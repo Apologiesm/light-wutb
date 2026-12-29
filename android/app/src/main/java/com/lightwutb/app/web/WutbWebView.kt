@@ -11,6 +11,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
+import android.webkit.PermissionRequest
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
@@ -107,7 +108,9 @@ fun createWutbWebView(
     onPageTitleChanged: (String) -> Unit,
     onRendererGone: () -> Unit,
     onUrlChanged: (String) -> Unit = {},
-    onFullscreenViewChanged: (View?, WebChromeClient.CustomViewCallback?) -> Unit = { _, _ -> }
+    onFullscreenViewChanged: (View?, WebChromeClient.CustomViewCallback?) -> Unit = { _, _ -> },
+    onMicrophonePermissionRequest: (PermissionRequest) -> Unit = { it.deny() },
+    onScroll: (scrollY: Int, oldScrollY: Int) -> Unit = { _, _ -> }
 ): WebView {
     val cleanScript = runCatching {
         context.assets.open("youtube_clean.js").bufferedReader().use { it.readText() }
@@ -119,7 +122,18 @@ fun createWutbWebView(
 
     val mainHandler = Handler(Looper.getMainLooper())
 
-    return WebView(context).apply {
+    return object : WebView(context) {
+        override fun onWindowVisibilityChanged(visibility: Int) {
+            // Keep HTML5 media alive for background playback / PiP transitions.
+            // YouTube's page visibility is already spoofed in youtube_clean.js and
+            // app-level pause policy is handled by Activity/PlaybackCoordinator.
+            if (visibility != View.VISIBLE) {
+                super.onWindowVisibilityChanged(View.VISIBLE)
+                return
+            }
+            super.onWindowVisibilityChanged(visibility)
+        }
+    }.apply {
         val webView = this
         val firstBlockLogged = AtomicBoolean(false)
 
@@ -158,6 +172,10 @@ fun createWutbWebView(
                 .replace("Version/4.0 ", "")
         }
 
+        setOnScrollChangeListener { _, _, scrollY, _, oldScrollY ->
+            onScroll(scrollY, oldScrollY)
+        }
+
         webChromeClient = object : WebChromeClient() {
             override fun onProgressChanged(view: WebView?, newProgress: Int) {
                 onProgressChanged(newProgress)
@@ -179,6 +197,24 @@ fun createWutbWebView(
 
             override fun onHideCustomView() {
                 onFullscreenViewChanged(null, null)
+            }
+
+            override fun onPermissionRequest(request: PermissionRequest?) {
+                val req = request ?: return
+                val wantsAudio = req.resources.any { it == PermissionRequest.RESOURCE_AUDIO_CAPTURE }
+                val origin = req.origin?.toString().orEmpty().lowercase()
+                val trusted = origin.startsWith("https://m.youtube.com") ||
+                    origin.startsWith("https://www.youtube.com") ||
+                    origin.startsWith("https://youtube.com") ||
+                    origin.startsWith("https://music.youtube.com") ||
+                    origin.startsWith("https://accounts.google.com") ||
+                    origin.startsWith("https://www.google.com") ||
+                    origin.startsWith("https://google.com")
+                if (wantsAudio && trusted) {
+                    onMicrophonePermissionRequest(req)
+                } else {
+                    runCatching { req.deny() }
+                }
             }
         }
 

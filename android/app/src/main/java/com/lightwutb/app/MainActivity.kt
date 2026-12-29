@@ -113,6 +113,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        pipEnterRequested = false
         isForeground = true
         PlaybackCoordinator.init(applicationContext)
         PlaybackCoordinator.bindPermissionRequester(requestNotificationPermission)
@@ -130,10 +131,17 @@ class MainActivity : ComponentActivity() {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val state = PlaybackCoordinator.currentVideoState()
+        if (!state.hasMedia || !state.isPlaying) return
+
         // API 26-30: no auto-enter PiP. Enter manually when a video is playing.
-        // API 31+: auto-enter is handled by PictureInPictureParams.setAutoEnterEnabled.
+        // API 31+: auto-enter is armed via PictureInPictureParams.setAutoEnterEnabled.
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
             maybeEnterPipForLeaveHint()
+        } else {
+            // Prevent onStop() from pausing during the system auto-enter PiP transition.
+            pipEnterRequested = true
         }
     }
 
