@@ -50,7 +50,10 @@ def evaluate(ws, expr, msg_id):
 def main():
     target = get_target()
     print(f"CDP target: {target.get('url')} | {target.get('title')}")
-    ws = websocket.create_connection(target["webSocketDebuggerUrl"], timeout=15)
+    # WebView's DevTools socket rejects any Origin header (403); omit it entirely.
+    ws = websocket.create_connection(
+        target["webSocketDebuggerUrl"], timeout=15, suppress_origin=True
+    )
     try:
         state = evaluate(
             ws,
