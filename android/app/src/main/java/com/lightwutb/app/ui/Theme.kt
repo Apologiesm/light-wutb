@@ -8,54 +8,51 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
-// 4-tier tonal obsidian palette, matched to the black prism + cobalt beam icon.
-val BaseDeep = Color(0xFF04060A)          // Tier 0 — deep OLED base
-val SurfaceElevated = Color(0xFF0A0E16)   // Tier 1 — elevated surface (dock / panels)
-val SurfaceSecondary = Color(0xFF101724)  // Tier 2 — secondary elevated surface (controls / cells)
-val SurfaceOverlay = Color(0xFF182233)    // Tier 3 — overlay / pressed / active state
+// Matte smoked obsidian palette. See DESIGN.md — surfaces are separated by luminance
+// and a single hairline, never by gradients or glows.
+val Obsidian = Color(0xFF050506)
+val Elevated = Color(0xFF0D0E10)
+val Overlay = Color(0xFF15171A)
+val Hairline = Color(0x14FFFFFF)
+val HairlineStrong = Color(0x1AFFFFFF)
 
-// Crisp hairline borders and luminance-shift dividers
-val Hairline = Color(0xFF1C2838)
-val HairlineStrong = Color(0xFF2A3A52)
-val HairlineActive = Color(0xFF3B5580)
+// The single quiet accent, reserved for active state and the primary action.
+val Accent = Color(0xFF93A6C0)
 
-// Obsidian prism + cobalt beam accents
-val Cobalt = Color(0xFF2563EB)
-val CobaltBright = Color(0xFF60A5FA)
-val CobaltPale = Color(0xFFBFDBFE)
+// Three text roles only.
+val TextPrimary = Color(0xFFF2F2F3)
+val TextSecondary = Color(0xFF9A9DA3)
+val TextTertiary = Color(0xFF5E6268)
 
-// Typography tones
-val SignalWhite = Color(0xFFF4F7FC)
-val TextSecondary = Color(0xFF9FB0C9)
-val SteelMuted = Color(0xFF6F819E)
-val Danger = Color(0xFFF87171)
+val CornerSmall = RoundedCornerShape(8.dp)
+val CornerMedium = RoundedCornerShape(14.dp)
+val CornerSheet = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
 
 private val LightWutbColors = darkColorScheme(
-    primary = Cobalt,
-    onPrimary = Color.White,
-    secondary = CobaltBright,
-    onSecondary = BaseDeep,
-    background = BaseDeep,
-    onBackground = SignalWhite,
-    surface = SurfaceElevated,
-    onSurface = SignalWhite,
-    surfaceVariant = SurfaceSecondary,
+    primary = Accent,
+    onPrimary = Obsidian,
+    secondary = TextSecondary,
+    onSecondary = Obsidian,
+    background = Obsidian,
+    onBackground = TextPrimary,
+    surface = Elevated,
+    onSurface = TextPrimary,
+    surfaceVariant = Overlay,
     onSurfaceVariant = TextSecondary,
     outline = HairlineStrong
 )
 
-// Hard razor edges everywhere — no circles, no bubbly pills, no glassmorphism
-private val RazorShapes = Shapes(
-    small = RoundedCornerShape(0.dp),
-    medium = RoundedCornerShape(0.dp),
-    large = RoundedCornerShape(0.dp)
+private val QuietShapes = Shapes(
+    small = CornerSmall,
+    medium = CornerMedium,
+    large = CornerSheet
 )
 
 @Composable
 fun LightWutbTheme(content: @Composable () -> Unit) {
     MaterialTheme(
         colorScheme = LightWutbColors,
-        shapes = RazorShapes,
+        shapes = QuietShapes,
         content = content
     )
 }

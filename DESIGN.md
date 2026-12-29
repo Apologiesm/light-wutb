@@ -1,140 +1,79 @@
-# DESIGN.md — Light Wutb
+# Light Wutb design language
 
-## Design Vision
-Ultra-light, instant-start Android YouTube & YouTube Music browser shell with a **2026 dark-first obsidian/cobalt** aesthetic. No glassmorphism, no rounded Material blobs, no heavy libraries. razor-sharp 0dp corners, tight tonal palette, cobalt accents, monospace tabular numerals, physics spring motion, haptic press-sink.
+Matte smoked obsidian. Quiet, precise, thumb-first. The interface should feel
+like a well-machined object, not a template. Light Wutb is a frame around
+YouTube, so the chrome recedes and the content leads.
 
----
+## Surfaces
 
-## Color Palette — 4-Tier Tonal Obsidian
+| Token | Colour | Use |
+| --- | --- | --- |
+| `Obsidian` | `#050506` | App base, status strip, full-screen backdrop |
+| `Elevated` | `#0D0E10` | Bottom dock, sheets, persistent panels |
+| `Overlay` | `#15171A` | Pressed rows, inputs, raised controls |
+| `Hairline` | `#FFFFFF14` | Single 1px dividers and outlines (6-10% white) |
+| `HairlineStrong` | `#FFFFFF1A` | Sheet edges and focus outlines only |
 
-| Role | Hex | Description |
-|------|-----|-------------|
-| **Base Deep** | `#04060A` | Tier 0 — OLED true-black base |
-| **Surface Elevated** | `#0A0E16` | Tier 1 — elevated surface (dock, panels) |
-| **Surface Secondary** | `#101724` | Tier 2 — secondary elevated surface (controls, cells) |
-| **Surface Overlay** | `#182233` | Tier 3 — overlay, pressed, active state |
-| **Hairline** | `#1C2838` | 1px divider, subtle separation |
-| **Hairline Strong** | `#2A3A52` | Stronger divider, section breaks |
-| **Hairline Active** | `#3B5580` | Active/focused state border |
-| **Cobalt** | `#2563EB` | Primary accent — mandatory active state / primary action |
-| **Cobalt Bright** | `#60A5FA` | Bright cobalt — hover, inactive accent, text on cobalt |
-| **Cobalt Pale** | `#BFDBFE` | Laid-back cobalt — subtle highlight |
-| **Signal White** | `#F4F7FC` | Primary text on base / on surface |
-| **Text Secondary** | `#9FB0C9` | Secondary text, muted labels |
-| **Steel Muted** | `#6F819E` | Quiet caption text |
-| **Danger** | `#F87171` | Error / destructive action |
+No gradients, no glow, no radial blobs, no glass blur. Surfaces are separated by
+luminance and a single hairline — never by drop shadows.
 
-**Usage rules:**
-- Cobalt is reserved strictly for active state / primary action
-- Cobalt Bright is used for inactive accents and text on cobalt
-- No purple/indigo gradients, no neon glows, no radial blobs, no looping pulse/shimmer dots
-- No emojis as UI icons
-- No equal 4-box stat card grids
-- No "ALL CAPS micro-labels"
+## Type
 
----
+Two weights only: **400** for everything and **500** for emphasis. Never use
+600, 700, or bold. Sentence case everywhere. No tracked-out ALL CAPS
+micro-labels, no letter-spacing.
 
-## Typography & Grid
+| Role | Colour | Notes |
+| --- | --- | --- |
+| Primary | `#F2F2F3` | Titles, values, active labels |
+| Secondary | `#9A9DA3` | Supporting copy, inactive labels |
+| Tertiary | `#5E6268` | Timestamps, metadata, disabled states |
 
-- **Two font weights only**: 400 and 500
-- **fontFeatureSettings = "tnum"** on all timers/counters (tabular numerals)
-- **4dp spacing grid** throughout
-- **Sentence case** for all text labels
-- Monospace for all timers, counters, numeric values
+System sans (platform default). All timers, counters and numeric metadata use
+`fontFeatureSettings = "tnum"`. Hero numerals use weight 500; labels use 400.
+Crash stack traces may use a monospace font because they are code.
 
-**Text color roles:**
-- `#F2F2F3` — primary text (Signal White)
-- `#9A9DA3` — secondary text (Text Secondary)
-- `#5E6268` — muted / caption text (Steel Muted)
+## Accent
 
----
+One quiet accent only: **Cold steel** `#93A6C0`. It is reserved for the current
+mode indicator, an active control, and the single primary action. It is never
+used for decoration, large fills, or static text. Destructive actions do not
+need a red accent; use the primary text colour.
 
-## Motion & Interaction
+## Layout and stats
 
-| Feature | Specification |
-|---------|--------------|
-| **Touch-down feedback** | 0.96f scale + subtle haptic tick |
-| **Stats bottom sheet** | 1:1 finger-draggable, velocity-aware spring physics, interruptible |
-| **Mode indicator** | Smooth sliding between Video and Music |
-| **Counter digit rolls** | Animated rolling transition (spring) |
-| **Pointless looping animations** | Banned — zero tolerance |
-| **Haptic press-sink** | On every interactive element |
+- 4dp spacing grid; 20dp horizontal page padding inside sheets.
+- Stats are grouped by whitespace, never by a grid of equal boxes. Screen time
+  is the dominant hero number. Videos, Shorts, Tracks, and Ads blocked sit in
+  one quiet, borderless row underneath with a single hairline above.
+- Sheets are bottom-anchored, take the full width, and keep the dock reachable.
+- The dock is the one persistent chrome element: mode switch plus Home, Stats,
+  Download, Reload and PiP. It hides in fullscreen video and PiP.
+- Use outline icons from the Material set. No emoji as icons, no emoji in UI
+  copy.
 
----
+## Motion
 
-## UI Components
+Motion confirms the hand; nothing moves for its own sake.
 
-### Bottom Command Dock
-- **Height**: 58dp
-- **Background**: SurfaceElevated (#0A0E16)
-- **Border**: 1dp Hairline (#1C2838)
-- **Layout**: thumb-first, horizontal row
-- **Actions** (left to right): HOME / Stats / RELOAD / PiP
-- **Stats row**: shows Ads blocked timer + Videos/Shorts count
-- **Dock tucks away** in PiP and fullscreen video
+- Press: 0.96 scale on touch-down plus a light haptic tick. Release springs back.
+- Stats sheet: 1:1 finger-tracking, interruptible, velocity-aware spring on
+  release. It can be dismissed from anywhere on the sheet or by tapping the
+  scrim.
+- Mode switch: a single indicator slides between Video and Music with a spring.
+- Counters roll digits vertically when they change (short spring, no bounce).
+- Sheets enter with a velocity-aware spring, not a generic fade.
+- No looping pulse, shimmer, blinking cursor, rotating spinner, or infinite
+  animation anywhere.
 
-### Stats Sheet (bottom panel)
-- **Background**: SurfaceElevated with 1dp HairlineStrong border
-- **Top**: Sharp cobalt beam (2dp horizontal gradient)
-- **Content**: Whitespace-separated stat groups, single hairline dividers
-- **Dominant hero**: Screen Time (large number)
-- **Quiet borderless row underneath**: Videos watched, Shorts watched, Ads blocked, Tracks played
-- **RESET button** at bottom with cobalt accent + hairline border
+## Copy
 
-### Top Status Strip
-- **Height**: 32dp
-- **Background**: SurfaceElevated
-- **Left**: Cobalt/Bright accelerator bar (heartbeat pulse)
-- **Center**: App name "LIGHT WUTB" in monospace, tight tracking
-- **Right**: Engine status (RUST ENGINE / FALLBACK) small pill
+Sentence case, short, direct, no exclamation marks. Examples: "Screen time",
+"Ads blocked", "Background play", "Reading streams…", "Try again", "Reset today".
+Empty states say what to do next. Buttons name their action.
 
-### Fullscreen Video Overlay
-- **Container**: Black FrameLayout, MATCH_PARENT / MATCH_PARENT
-- **System bars**: Hidden via WindowInsetsControllerCompat BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-- **Dock**: Hidden automatically
-- **Rotation**: Sensor-landscape (auto-rotate locked while fullscreen)
-- **Exit**: On back press or custom view hidden callback
+## Banned
 
-### Mode Toggle (YouTube ⇄ YouTube Music)
-- **Location**: Bottom dock, adjacent to Home action
-- **Behavior**: Switches between `https://m.youtube.com/` and `https://music.youtube.com/`
-- **Remember last mode**: Saved in SharedPreferences locally
-- **Track counts**: Tracks played counted in UsageStatsStore (separate from Videos/Shorts)
-
----
-
-## Banned Elements
-- ✗ Purple/indigo gradients
-- ✗ Neon glows
-- ✗ Radial blobs
-- ✗ Looping pulse/shimmer dots
-- ✗ Shouty tracked ALL CAPS micro-labels
-- ✗ Emojis as UI icons
-- ✗ Equal 4-box stat card grids
-- ✗ Default fades everywhere
-- ✗ Glassmorphism blur behind text
-- ✗ Rounded Material blobs
-
----
-
-## Asset Pipeline
-- **Source**: `design/light-wutb-icon.png` (preferred) or `design/icon-concept.jpeg` (fallback)
-- **Never edit source files directly**
-- Run `python design/prepare_icons.py` to regenerate:
-  - `design/light-wutb-icon-transparent.png` (master)
-  - All mipmap densities: ic_launcher.png, ic_launcher_round.png, ic_launcher_foreground.png
-  - Adaptive icon foregrounds with verified alpha/halo
-- **Verify**: alpha channel corners are fully transparent, no halo (edge pixels > RGB luminance 18)
-
----
-
-## APK & Build Constraints
-- **isUniversalApk = true** — one universal APK + 4 per-CPU APKs
-- **All 4 ABIs**: arm64-v8a, armeabi-v7a, x86_64, x86
-- **No GeckoView**, no heavy runtime deps, no bloated libraries
-- **APK tiny and startup fast**
-- **Launcher icon pipeline**: `python design/prepare_icons.py` reads source, never edits it
-- **Rust adblock pipeline**: `liblight_wutb_adblock.so` packed in all APKs
-- **UsageStatsStore**: screen time, videos, Shorts, ads blocked + Reset
-- **Crash recovery**: CrashCatcher preserves last crash report
-- **Cached @Volatile currentPageUrl in WebViewClient.shouldInterceptRequest()** — never call `view?.url` off the main thread
+Purple/indigo gradients, neon glows, radial blobs, looping pulse/shimmer dots,
+shouty tracked ALL CAPS micro-labels, emojis as UI icons, equal four-box stat
+card grids, default fades everywhere, glassmorphism and blurred text backdrops.

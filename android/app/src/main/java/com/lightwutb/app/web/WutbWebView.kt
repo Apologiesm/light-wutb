@@ -4,6 +4,8 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.graphics.Bitmap
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import android.view.View
 import android.view.ViewGroup
@@ -11,6 +13,7 @@ import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
@@ -18,11 +21,15 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import com.lightwutb.app.AdBlockBridge
 import com.lightwutb.app.data.UsageStatsStore
+import com.lightwutb.app.playback.PlaybackCoordinator
 import java.io.ByteArrayInputStream
 import java.util.concurrent.atomic.AtomicBoolean
 
 private const val TAG = "LightWutbWebView"
-private const val HOME_URL = "https://m.youtube.com/"
+const val YOUTUBE_HOME_URL = "https://m.youtube.com/"
+const val YOUTUBE_MUSIC_HOME_URL = "https://music.youtube.com/"
+private const val MAX_MAIN_FRAME_RETRIES = 3
+private const val MAIN_FRAME_RETRY_DELAY_MS = 2500L
 
 /** Fresh response per blocked request: a shared stream must never be reused across calls. */
 private fun emptyResponse(): WebResourceResponse = WebResourceResponse(
@@ -34,7 +41,10 @@ private fun emptyResponse(): WebResourceResponse = WebResourceResponse(
     ByteArrayInputStream(ByteArray(0))
 )
 
-private class TrackerJsBridge(private val statsStore: UsageStatsStore) {
+private class TrackerJsBridge(
+    private val statsStore: UsageStatsStore,
+    private val routeCallback: (String) -> Unit
+) {
     @JavascriptInterface
     fun onVideoOpened(videoId: String) {
         Log.i(TAG, "Tracked video: $videoId")
@@ -46,15 +56,43 @@ private class TrackerJsBridge(private val statsStore: UsageStatsStore) {
         Log.i(TAG, "Tracked short: $shortId")
         statsStore.recordShort(shortId)
     }
+
+    @JavascriptInterface
+    fun onTrackOpened(trackId: String) {
+        Log.i(TAG, "Tracked track: $trackId")
+        statsStore.recordTrack(trackId)
+    }
+
+    /** Keeps the Download dock action in sync with YouTube's SPA (pushState) navigation. */
+    @JavascriptInterface
+    fun onRouteChanged(url: String) {
+        if (url.isNotBlank()) routeCallback(url)
+    }
+}
+
+/** Receives playback state from youtube_clean.js (called on the WebView JavaBridge thread). */
+private class MediaJsBridge {
+    @JavascriptInterface
+    fun onMediaState(
+        title: String?,
+        artist: String?,
+        artworkUrl: String?,
+        isPlaying: Boolean,
+        hasMedia: Boolean
+    ) {
+        PlaybackCoordinator.onMediaState(title, artist, artworkUrl, isPlaying, hasMedia)
+    }
 }
 
 @SuppressLint("SetJavaScriptEnabled")
 fun createWutbWebView(
     context: Context,
     statsStore: UsageStatsStore,
+    initialUrl: String = YOUTUBE_HOME_URL,
     onProgressChanged: (Int) -> Unit,
     onPageTitleChanged: (String) -> Unit,
     onRendererGone: () -> Unit,
+    onUrlChanged: (String) -> Unit = {},
     onFullscreenViewChanged: (View?, WebChromeClient.CustomViewCallback?) -> Unit = { _, _ -> }
 ): WebView {
     val cleanScript = runCatching {
@@ -65,6 +103,8 @@ fun createWutbWebView(
         runCatching { WebView.setWebContentsDebuggingEnabled(true) }
     }
 
+    val mainHandler = Handler(Looper.getMainLooper())
+
     return WebView(context).apply {
         val webView = this
         val firstBlockLogged = AtomicBoolean(false)
@@ -73,7 +113,7 @@ fun createWutbWebView(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.MATCH_PARENT
         )
-        setBackgroundColor(android.graphics.Color.parseColor("#04060A"))
+        setBackgroundColor(android.graphics.Color.parseColor("#050506"))
 
         // CookieManager must only be touched on the UI thread (WebView is created on main).
         runCatching {
@@ -81,7 +121,11 @@ fun createWutbWebView(
             CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
         }.onFailure { Log.w(TAG, "CookieManager setup failed", it) }
 
-        addJavascriptInterface(TrackerJsBridge(statsStore), "LightWutbTracker")
+        addJavascriptInterface(
+            TrackerJsBridge(statsStore) { url -> mainHandler.post { onUrlChanged(url) } },
+            "LightWutbTracker"
+        )
+        addJavascriptInterface(MediaJsBridge(), "LightWutbMedia")
 
         val baseUserAgent = settings.userAgentString
         settings.apply {
@@ -107,7 +151,7 @@ fun createWutbWebView(
 
             override fun onReceivedTitle(view: WebView?, title: String?) {
                 if (!title.isNullOrBlank()) {
-                    onPageTitleChanged(title.replace(" - YouTube", ""))
+                    onPageTitleChanged(title.replace(" - YouTube", "").replace(" - YouTube Music", ""))
                 }
             }
 
@@ -131,10 +175,17 @@ fun createWutbWebView(
              * there, because WebView getters throw on non-UI threads.
              */
             @Volatile
-            private var currentPageUrl: String = HOME_URL
+            private var currentPageUrl: String = initialUrl
+
+            private var mainFrameRetryCount = 0
+            private var retryScheduled = false
+            private var loadFailedMainFrame = false
 
             private fun updateUrl(url: String?) {
-                if (!url.isNullOrBlank()) currentPageUrl = url
+                if (url.isNullOrBlank()) return
+                if (!url.startsWith("http", ignoreCase = true)) return
+                currentPageUrl = url
+                onUrlChanged(url)
             }
 
             private fun injectCleanScript(view: WebView?) {
@@ -174,13 +225,51 @@ fun createWutbWebView(
 
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 super.onPageStarted(view, url, favicon)
-                updateUrl(url)
+                if (!url.isNullOrBlank() && url.startsWith("http", ignoreCase = true)) {
+                    loadFailedMainFrame = false
+                    updateUrl(url)
+                }
                 Log.i(TAG, "Page started: $url")
+            }
+
+            /**
+             * The first page load can race emulator / mobile network bring-up. Retry main-frame
+             * failures a few times with a short delay instead of stranding the user on an error page.
+             */
+            override fun onReceivedError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                error: WebResourceError?
+            ) {
+                super.onReceivedError(view, request, error)
+                if (request?.isForMainFrame != true || view == null) return
+                loadFailedMainFrame = true
+                val failedUrl = request.url?.toString() ?: return
+                Log.w(TAG, "Main frame error ${error?.errorCode}: ${error?.description} ($failedUrl)")
+                if (retryScheduled || mainFrameRetryCount >= MAX_MAIN_FRAME_RETRIES) return
+                retryScheduled = true
+                mainFrameRetryCount++
+                val attempt = mainFrameRetryCount
+                view.postDelayed({
+                    retryScheduled = false
+                    try {
+                        if (!view.isDestroyed) {
+                            Log.i(TAG, "Retrying main frame load ($attempt/$MAX_MAIN_FRAME_RETRIES): $failedUrl")
+                            view.loadUrl(failedUrl)
+                        }
+                    } catch (t: Throwable) {
+                        Log.w(TAG, "Main frame retry failed", t)
+                    }
+                }, MAIN_FRAME_RETRY_DELAY_MS)
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
-                updateUrl(url)
+                val isHttp = !url.isNullOrBlank() && url.startsWith("http", ignoreCase = true)
+                if (isHttp) {
+                    if (!loadFailedMainFrame) mainFrameRetryCount = 0
+                    updateUrl(url)
+                }
                 Log.i(TAG, "Page finished: $url")
                 // Inject only once the document exists (onPageFinished), wrapped in try/catch.
                 injectCleanScript(view)
@@ -203,7 +292,7 @@ fun createWutbWebView(
             }
         }
 
-        loadUrl(HOME_URL)
+        loadUrl(initialUrl)
     }
 }
 

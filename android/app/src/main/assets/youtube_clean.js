@@ -4,6 +4,29 @@
     const root = document.documentElement || document.body;
     if (!root) return;
 
+    // ---- Background playback: don't let YouTube pause itself when the page is hidden ----
+    try {
+      Object.defineProperty(Document.prototype, 'hidden', { get: () => false, configurable: true });
+      Object.defineProperty(Document.prototype, 'webkitHidden', { get: () => false, configurable: true });
+      Object.defineProperty(Document.prototype, 'visibilityState', {
+        get: () => 'visible',
+        configurable: true,
+      });
+      Object.defineProperty(Document.prototype, 'webkitVisibilityState', {
+        get: () => 'visible',
+        configurable: true,
+      });
+    } catch (_) {}
+    try {
+      const swallowVisibilityChange = (e) => {
+        e.stopImmediatePropagation();
+      };
+      // Window capture fires before any document-level listener YouTube registered,
+      // so the page never sees a background transition while Light Wutb is hidden.
+      window.addEventListener('visibilitychange', swallowVisibilityChange, true);
+      document.addEventListener('visibilitychange', swallowVisibilityChange, true);
+    } catch (_) {}
+
     // Hide common mobile YouTube ad slots and promo banners cleanly
     const style = document.createElement('style');
     style.id = 'light-wutb-style';
@@ -52,16 +75,192 @@
       } catch (_) {}
     }
 
-    // Track unique videos (/watch?v=...) and Shorts/Reels (/shorts/...) via SPA navigation
+    // ---- MediaSession sync: play/pause state + title <-> LightWutbMedia (Android) ----
+    const media = { timer: 0, signature: '' };
+
+    function primaryVideo() {
+      try {
+        const videos = Array.prototype.slice.call(document.querySelectorAll('video, audio'));
+        if (!videos.length) return null;
+        return (
+          videos.find((v) => !v.paused && !v.ended) ||
+          videos.find((v) => v.currentTime > 0) ||
+          videos[0]
+        );
+      } catch (_) {
+        return null;
+      }
+    }
+
+    function isMusicHost() {
+      try {
+        return location.hostname === 'music.youtube.com';
+      } catch (_) {
+        return false;
+      }
+    }
+
+    function currentMediaTitle() {
+      try {
+        const meta = navigator.mediaSession && navigator.mediaSession.metadata;
+        if (meta && meta.title && String(meta.title).trim()) return String(meta.title).trim();
+        const el = document.querySelector(
+          '.ytp-title-link, .slim-video-information-title, ytm-video-with-context-renderer h2, ytmusic-player-bar .title, .title.ytmusic-player-bar'
+        );
+        if (el && el.textContent && el.textContent.trim()) return el.textContent.trim();
+        const t = (document.title || '').replace(/\s*-\s*YouTube(?: Music)?\s*$/, '').trim();
+        if (t && t !== 'YouTube' && t !== 'YouTube Music') return t;
+      } catch (_) {}
+      return 'Light Wutb';
+    }
+
+    function currentMediaArtist() {
+      try {
+        const meta = navigator.mediaSession && navigator.mediaSession.metadata;
+        if (meta && meta.artist && String(meta.artist).trim()) return String(meta.artist).trim();
+        const el = document.querySelector(
+          'ytmusic-player-bar .byline, .byline.ytmusic-player-bar, ytmusic-player-bar .subtitle, .subtitle.ytmusic-player-bar, .slim-owner-channel-name, #channel-name a'
+        );
+        if (el && el.textContent && el.textContent.trim()) {
+          return String(el.textContent).replace(/\s+/g, ' ').trim();
+        }
+      } catch (_) {}
+      return '';
+    }
+
+    function currentMediaArtwork() {
+      try {
+        const meta = navigator.mediaSession && navigator.mediaSession.metadata;
+        if (meta && meta.artwork && meta.artwork.length) {
+          const sorted = Array.prototype.slice.call(meta.artwork).sort((a, b) => {
+            const sa = parseInt((a.sizes || '0').split('x')[0], 10) || 0;
+            const sb = parseInt((b.sizes || '0').split('x')[0], 10) || 0;
+            return sb - sa;
+          });
+          if (sorted[0] && sorted[0].src) return String(sorted[0].src);
+        }
+        const img = document.querySelector('ytmusic-player-bar img, .thumbnail.ytmusic-player img, .ytp-cued-thumbnail-overlay-image');
+        if (img) {
+          const src = img.currentSrc || img.src || '';
+          if (src && src.indexOf('http') === 0) return src;
+        }
+      } catch (_) {}
+      return '';
+    }
+
+    function reportMediaState(force) {
+      try {
+        const bridge = window.LightWutbMedia;
+        if (!bridge) return;
+        const path = location.pathname;
+        const onWatch = path === '/watch' || path.indexOf('/shorts/') === 0;
+        const video = primaryVideo();
+        const hasMedia = !!(onWatch && video);
+        const isPlaying = !!(hasMedia && !video.paused && !video.ended);
+        const title = hasMedia ? currentMediaTitle() : '';
+        const artist = hasMedia ? currentMediaArtist() : '';
+        const artwork = hasMedia ? currentMediaArtwork() : '';
+        const signature = (hasMedia ? '1' : '0') + '|' + (isPlaying ? '1' : '0') + '|' + title + '|' + artist + '|' + artwork;
+        if (!force && signature === media.signature) return;
+        media.signature = signature;
+        bridge.onMediaState(title, artist, artwork, isPlaying, hasMedia);
+      } catch (_) {}
+    }
+
+    function scheduleMediaReport() {
+      if (media.timer) return;
+      media.timer = setTimeout(() => {
+        media.timer = 0;
+        reportMediaState(false);
+      }, 120);
+    }
+
+    const trackedVideos = new WeakSet();
+    function trackVideos() {
+      try {
+        const videos = document.querySelectorAll('video, audio');
+        for (let i = 0; i < videos.length; i++) {
+          const v = videos[i];
+          if (trackedVideos.has(v)) continue;
+          trackedVideos.add(v);
+          ['play', 'playing', 'pause', 'ended', 'emptied', 'loadedmetadata', 'durationchange'].forEach(
+            (evt) => v.addEventListener(evt, scheduleMediaReport)
+          );
+        }
+      } catch (_) {}
+    }
+
+    function clickFirst(selectors) {
+      for (let i = 0; i < selectors.length; i++) {
+        const el = document.querySelector(selectors[i]);
+        if (el && typeof el.click === 'function') {
+          el.click();
+          return true;
+        }
+      }
+      return false;
+    }
+
+    // Called from Android via evaluateJavascript("__lightWutbMediaCommand('play'|'pause'|'toggle'|'next'|'previous')")
+    window.__lightWutbMediaCommand = function (action) {
+      try {
+        const video = primaryVideo();
+        if (action === 'next') {
+          if (clickFirst(['.next-button', '.ytp-next-button', 'ytmusic-player-bar .next-button', '[aria-label="Next"]', '[title="Next"]'])) {
+            setTimeout(() => reportMediaState(true), 300);
+            return;
+          }
+        }
+        if (action === 'previous') {
+          if (clickFirst(['.previous-button', '.ytp-prev-button', 'ytmusic-player-bar .previous-button', '[aria-label="Previous"]', '[title="Previous"]'])) {
+            setTimeout(() => reportMediaState(true), 300);
+            return;
+          }
+        }
+        if (!video) {
+          reportMediaState(true);
+          return;
+        }
+        if (action === 'play') {
+          const p = video.play();
+          if (p && typeof p.catch === 'function') p.catch(() => {});
+        } else if (action === 'pause') {
+          video.pause();
+        } else if (action === 'toggle') {
+          if (video.paused || video.ended) {
+            const p = video.play();
+            if (p && typeof p.catch === 'function') p.catch(() => {});
+          } else {
+            video.pause();
+          }
+        }
+        setTimeout(() => reportMediaState(true), 150);
+      } catch (_) {}
+    };
+
+    // Track unique videos (/watch?v=...), Shorts (/shorts/...), and Music tracks via SPA navigation.
     let lastReportedKey = '';
+    let lastReportedUrl = '';
     function reportCurrentRoute() {
       try {
-        const u = new URL(location.href);
+        const href = location.href;
+        if (href && href !== lastReportedUrl) {
+          lastReportedUrl = href;
+          window.LightWutbTracker && window.LightWutbTracker.onRouteChanged(href);
+        }
+        const u = new URL(href);
         if (u.pathname === '/watch') {
           const vid = u.searchParams.get('v');
-          if (vid && lastReportedKey !== 'v:' + vid) {
-            lastReportedKey = 'v:' + vid;
-            window.LightWutbTracker && window.LightWutbTracker.onVideoOpened(vid);
+          if (vid) {
+            if (isMusicHost()) {
+              if (lastReportedKey !== 't:' + vid) {
+                lastReportedKey = 't:' + vid;
+                window.LightWutbTracker && window.LightWutbTracker.onTrackOpened(vid);
+              }
+            } else if (lastReportedKey !== 'v:' + vid) {
+              lastReportedKey = 'v:' + vid;
+              window.LightWutbTracker && window.LightWutbTracker.onVideoOpened(vid);
+            }
           }
         } else if (u.pathname.startsWith('/shorts/')) {
           const sid = u.pathname.replace('/shorts/', '').split('/')[0].split('?')[0];
@@ -77,29 +276,51 @@
       const origPushState = history.pushState;
       history.pushState = function () {
         const result = origPushState.apply(this, arguments);
-        setTimeout(reportCurrentRoute, 80);
+        setTimeout(() => {
+          reportCurrentRoute();
+          scheduleMediaReport();
+        }, 80);
         return result;
       };
       const origReplaceState = history.replaceState;
       history.replaceState = function () {
         const result = origReplaceState.apply(this, arguments);
-        setTimeout(reportCurrentRoute, 80);
+        setTimeout(() => {
+          reportCurrentRoute();
+          scheduleMediaReport();
+        }, 80);
         return result;
       };
     } catch (_) {}
-    window.addEventListener('popstate', () => setTimeout(reportCurrentRoute, 80));
-    window.addEventListener('yt-navigate-finish', () => setTimeout(reportCurrentRoute, 80));
+    window.addEventListener('popstate', () => {
+      setTimeout(() => {
+        reportCurrentRoute();
+        scheduleMediaReport();
+      }, 80);
+    });
+    window.addEventListener('yt-navigate-finish', () => {
+      setTimeout(() => {
+        reportCurrentRoute();
+        scheduleMediaReport();
+      }, 80);
+    });
 
     const observer = new MutationObserver(() => {
       sweepAds();
       reportCurrentRoute();
+      trackVideos();
+      reportMediaState(false);
     });
     observer.observe(root, { childList: true, subtree: true });
     setInterval(() => {
       sweepAds();
       reportCurrentRoute();
+      trackVideos();
+      reportMediaState(false);
     }, 600);
+    trackVideos();
     reportCurrentRoute();
+    reportMediaState(true);
     window.__lightWutbInjected = true;
   } catch (_) {
     // Leave the flag unset so a later injection can retry.

@@ -1,0 +1,364 @@
+package com.lightwutb.app.playback
+
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.os.Handler
+import android.os.Looper
+import android.support.v4.media.MediaMetadataCompat
+import android.support.v4.media.session.MediaSessionCompat
+import android.support.v4.media.session.PlaybackStateCompat
+import android.util.Log
+import androidx.core.content.ContextCompat
+import com.lightwutb.app.data.AppSettings
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.Executors
+
+/**
+ * Process-wide bridge between the in-page YouTube <video>/<audio> element (MediaJsBridge), the
+ * MediaSessionCompat, the mediaPlayback foreground service, and notification / lock-screen
+ * transport controls.
+ *
+ * All mutable state lives on the main thread; JS bridge callbacks hop onto it first.
+ */
+object PlaybackCoordinator {
+    private const val TAG = "LightWutbPlayback"
+    private const val ARTWORK_USER_AGENT =
+        "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    @Volatile
+    private var appContext: Context? = null
+
+    private var commandOwner: Any? = null
+    private var commandHandler: ((String) -> Unit)? = null
+    private var permissionRequester: (() -> Unit)? = null
+    private var permissionAsked = false
+
+    private var hasMedia = false
+    private var isPlaying = false
+    private var title = ""
+    private var artist = ""
+    private var artworkUrl = ""
+    private var artworkBitmap: Bitmap? = null
+    private var serviceStarted = false
+    private var suppressedUntilNextPlay = false
+    private var mediaSession: MediaSessionCompat? = null
+
+    private val artworkExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "light-wutb-artwork").apply { isDaemon = true }
+    }
+
+    fun init(context: Context) {
+        if (appContext == null) appContext = context.applicationContext
+    }
+
+    /** The Compose screen registers a lambda that evaluates the media command in its WebView. */
+    fun bindWebCommands(owner: Any, handler: (String) -> Unit) {
+        commandOwner = owner
+        commandHandler = handler
+    }
+
+    fun unbindWebCommands(owner: Any) {
+        if (commandOwner === owner) {
+            commandOwner = null
+            commandHandler = null
+        }
+    }
+
+    /** Bound by MainActivity only while resumed, so notification permission prompts are foreground-safe. */
+    fun bindPermissionRequester(requester: (() -> Unit)?) {
+        permissionRequester = requester
+    }
+
+    /** Called from MediaJsBridge on the WebView JavaBridge thread. */
+    fun onMediaState(
+        rawTitle: String?,
+        rawArtist: String?,
+        rawArtworkUrl: String?,
+        playing: Boolean,
+        mediaPresent: Boolean
+    ) {
+        val cleanTitle = rawTitle?.replace('\n', ' ')?.trim().orEmpty()
+        val cleanArtist = rawArtist?.replace('\n', ' ')?.trim().orEmpty()
+        val cleanArtwork = rawArtworkUrl?.trim().orEmpty()
+        mainHandler.post { handleState(cleanTitle, cleanArtist, cleanArtwork, playing, mediaPresent) }
+    }
+
+    private fun handleState(
+        newTitle: String,
+        newArtist: String,
+        newArtwork: String,
+        playing: Boolean,
+        present: Boolean
+    ) {
+        val ctx = appContext ?: return
+        val titleChanged = newTitle.isNotBlank() && newTitle != title
+        val artistChanged = present && newArtist != artist
+        val artworkChanged = present && newArtwork != artworkUrl
+        val wasPlaying = isPlaying
+        val wasPresent = hasMedia
+
+        if (titleChanged) title = newTitle
+        if (artistChanged) artist = newArtist
+        hasMedia = present
+        isPlaying = present && playing
+
+        if (isPlaying) {
+            suppressedUntilNextPlay = false
+            if (!wasPlaying) askForNotificationPermissionOnce()
+        }
+
+        if (!AppSettings.isBackgroundPlayEnabled(ctx)) {
+            stopService(ctx)
+            return
+        }
+
+        val shouldBeActive = hasMedia && (isPlaying || serviceStarted) && !suppressedUntilNextPlay
+        if (shouldBeActive) {
+            val mediaChanged = !wasPresent || wasPlaying != isPlaying
+            if (mediaChanged || titleChanged || artistChanged || !serviceStarted) {
+                publishState(ctx)
+            }
+            if (artworkChanged) loadArtwork(newArtwork)
+        } else if (serviceStarted || mediaSession != null) {
+            stopService(ctx)
+        }
+    }
+
+    private fun loadArtwork(url: String) {
+        artworkUrl = url
+        if (url.isBlank()) {
+            artworkBitmap = null
+            refreshMetadataIfActive()
+            return
+        }
+        if (!url.startsWith("http", ignoreCase = true)) {
+            artworkBitmap = null
+            refreshMetadataIfActive()
+            return
+        }
+        artworkExecutor.execute {
+            val bitmap = fetchArtwork(url)
+            mainHandler.post {
+                if (artworkUrl == url) {
+                    artworkBitmap = bitmap
+                    refreshMetadataIfActive()
+                }
+            }
+        }
+    }
+
+    private fun fetchArtwork(url: String): Bitmap? {
+        var connection: HttpURLConnection? = null
+        return try {
+            connection = (URL(url).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 8_000
+                readTimeout = 8_000
+                instanceFollowRedirects = true
+                setRequestProperty("User-Agent", ARTWORK_USER_AGENT)
+                setRequestProperty("Accept", "image/*,*/*;q=0.8")
+            }
+            if (connection.responseCode !in 200..299) return null
+            connection.inputStream.use { BitmapFactory.decodeStream(it) }
+        } catch (t: Throwable) {
+            Log.w(TAG, "Artwork fetch failed", t)
+            null
+        } finally {
+            connection?.disconnect()
+        }
+    }
+
+    private fun refreshMetadataIfActive() {
+        val ctx = appContext ?: return
+        if (hasMedia && !suppressedUntilNextPlay && (isPlaying || serviceStarted)) {
+            publishState(ctx)
+        }
+    }
+
+    /** Handles notification actions and MediaSession transport callbacks. */
+    fun onCommand(command: String) {
+        mainHandler.post {
+            val ctx = appContext ?: return@post
+            when (command) {
+                PlaybackService.CMD_PLAY -> dispatchToWeb("play")
+                PlaybackService.CMD_PAUSE -> dispatchToWeb("pause")
+                PlaybackService.CMD_TOGGLE -> dispatchToWeb("toggle")
+                PlaybackService.CMD_PREVIOUS -> dispatchToWeb("previous")
+                PlaybackService.CMD_NEXT -> dispatchToWeb("next")
+                PlaybackService.CMD_CLOSE -> {
+                    suppressedUntilNextPlay = true
+                    isPlaying = false
+                    dispatchToWeb("pause")
+                    stopService(ctx)
+                }
+            }
+        }
+    }
+
+    /** Asked once per process, the first time media starts (or background play is enabled). */
+    fun askForNotificationPermissionOnce() {
+        mainHandler.post {
+            if (permissionAsked) return@post
+            val requester = permissionRequester ?: return@post
+            permissionAsked = true
+            runCatching { requester() }
+                .onFailure { Log.w(TAG, "Notification permission request failed", it) }
+        }
+    }
+
+    /** User flipped the background-play switch in the stats sheet. */
+    fun onBackgroundPlaySettingChanged() {
+        mainHandler.post {
+            val ctx = appContext ?: return@post
+            if (!AppSettings.isBackgroundPlayEnabled(ctx)) {
+                stopService(ctx)
+            } else if (hasMedia && !suppressedUntilNextPlay) {
+                publishState(ctx)
+            }
+        }
+    }
+
+    /** Activity left the foreground: pause only when background playback is switched off. */
+    fun onAppBackgrounded() {
+        mainHandler.post {
+            val ctx = appContext ?: return@post
+            if (!AppSettings.isBackgroundPlayEnabled(ctx) && hasMedia) dispatchToWeb("pause")
+        }
+    }
+
+    /** Activity/task is going away for good: stop audio and tear the notification down. */
+    fun shutdown() {
+        mainHandler.post {
+            hasMedia = false
+            isPlaying = false
+            suppressedUntilNextPlay = false
+            dispatchToWeb("pause")
+            appContext?.let { stopService(it) }
+        }
+    }
+
+    /** Main-thread reads used by PlaybackService when onStartCommand lacks extras. */
+    internal fun currentTitle(): String = title.ifBlank { "Light Wutb" }
+
+    internal fun currentArtist(): String = artist.ifBlank { "Light Wutb" }
+
+    internal fun isCurrentlyPlaying(): Boolean = isPlaying
+
+    internal fun onServiceDestroyed() {
+        serviceStarted = false
+    }
+
+    internal fun shouldKeepServiceRunning(ctx: Context): Boolean =
+        hasMedia && !suppressedUntilNextPlay && AppSettings.isBackgroundPlayEnabled(ctx)
+
+    /** Lazily creates the process-wide MediaSessionCompat (call on the main thread). */
+    internal fun sessionToken(ctx: Context): MediaSessionCompat.Token? {
+        val existing = mediaSession
+        if (existing != null) return existing.sessionToken
+        return runCatching {
+            MediaSessionCompat(ctx, "LightWutbPlayback").apply {
+                setCallback(object : MediaSessionCompat.Callback() {
+                    override fun onPlay() = onCommand(PlaybackService.CMD_PLAY)
+                    override fun onPause() = onCommand(PlaybackService.CMD_PAUSE)
+                    override fun onStop() = onCommand(PlaybackService.CMD_CLOSE)
+                    override fun onSkipToPrevious() = onCommand(PlaybackService.CMD_PREVIOUS)
+                    override fun onSkipToNext() = onCommand(PlaybackService.CMD_NEXT)
+                })
+                isActive = true
+            }
+        }.onFailure {
+            Log.w(TAG, "MediaSession creation failed", it)
+        }.getOrNull()?.also { mediaSession = it }
+            ?.sessionToken
+    }
+
+    private fun dispatchToWeb(command: String) {
+        runCatching { commandHandler?.invoke(command) }
+            .onFailure { Log.w(TAG, "Failed to dispatch '$command' to WebView", it) }
+    }
+
+    /**
+     * Starts the foreground service on first play, or refreshes the already-posted notification
+     * + MediaSession in place. Never calls startService() from the background.
+     */
+    private fun publishState(ctx: Context) {
+        val token = sessionToken(ctx)
+        updateSession()
+        if (!serviceStarted) {
+            val intent = Intent(ctx, PlaybackService::class.java).apply {
+                action = ACTION_UPDATE
+                putExtra(PlaybackService.EXTRA_TITLE, title)
+                putExtra(PlaybackService.EXTRA_ARTIST, artist)
+                putExtra(PlaybackService.EXTRA_PLAYING, isPlaying)
+            }
+            runCatching {
+                PlaybackNotification.ensureChannel(ctx)
+                ContextCompat.startForegroundService(ctx, intent)
+                serviceStarted = true
+            }.onFailure {
+                Log.w(TAG, "Unable to start playback service", it)
+                serviceStarted = false
+            }
+        } else {
+            PlaybackNotification.update(
+                ctx,
+                title.ifBlank { "Light Wutb" },
+                artist.ifBlank { "Light Wutb" },
+                isPlaying,
+                token
+            )
+        }
+    }
+
+    private fun updateSession() {
+        val session = mediaSession ?: return
+        runCatching {
+            session.setMetadata(
+                MediaMetadataCompat.Builder()
+                    .putString(MediaMetadataCompat.METADATA_KEY_TITLE, title.ifBlank { "Light Wutb" })
+                    .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, artist.ifBlank { "Light Wutb" })
+                    .apply {
+                        artworkBitmap?.let { putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, it) }
+                    }
+                    .build()
+            )
+            session.setPlaybackState(
+                PlaybackStateCompat.Builder()
+                    .setActions(
+                        PlaybackStateCompat.ACTION_PLAY or
+                            PlaybackStateCompat.ACTION_PAUSE or
+                            PlaybackStateCompat.ACTION_PLAY_PAUSE or
+                            PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS or
+                            PlaybackStateCompat.ACTION_SKIP_TO_NEXT or
+                            PlaybackStateCompat.ACTION_STOP
+                    )
+                    .setState(
+                        if (isPlaying) PlaybackStateCompat.STATE_PLAYING else PlaybackStateCompat.STATE_PAUSED,
+                        PlaybackStateCompat.PLAYBACK_POSITION_UNKNOWN,
+                        if (isPlaying) 1f else 0f
+                    )
+                    .build()
+            )
+        }.onFailure { Log.w(TAG, "MediaSession state update failed", it) }
+    }
+
+    private fun stopService(ctx: Context) {
+        mediaSession?.let { session ->
+            runCatching {
+                session.isActive = false
+                session.release()
+            }.onFailure { Log.w(TAG, "MediaSession release failed", it) }
+        }
+        mediaSession = null
+        if (!serviceStarted) return
+        serviceStarted = false
+        runCatching { ctx.stopService(Intent(ctx, PlaybackService::class.java)) }
+            .onFailure { Log.w(TAG, "Unable to stop playback service", it) }
+    }
+
+    private const val ACTION_UPDATE = "com.lightwutb.app.action.PLAYBACK_UPDATE"
+}

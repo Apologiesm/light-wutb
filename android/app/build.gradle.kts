@@ -12,8 +12,8 @@ android {
         applicationId = "com.lightwutb.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "0.5.0"
+        versionCode = 4
+        versionName = "0.6.0"
     }
 
     // Generates ultra-light per-CPU APKs AND one universal APK for any device
@@ -40,6 +40,9 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+        // NewPipeExtractor uses Java 11 collection/stream helpers (List.of, String.isBlank, ...)
+        // that need core library desugaring on minSdk 26.
+        isCoreLibraryDesugaringEnabled = true
     }
 
     kotlinOptions {
@@ -66,4 +69,9 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.webkit:webkit:1.12.1")
+    // MediaSessionCompat + MediaStyle notification for background audio controls.
+    implementation("androidx.media:media:1.7.1")
+    // Stream extraction for the built-in Download action (GPLv3; see README).
+    implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.26.5")
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.0.4")
 }
