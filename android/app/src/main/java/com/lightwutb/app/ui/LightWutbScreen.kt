@@ -1,4 +1,4 @@
-﻿package com.lightwutb.app.ui
+package com.lightwutb.app.ui
 
 import android.Manifest
 import android.app.Activity
@@ -30,6 +30,16 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.material.icons.outlined.Pause
+import androidx.compose.material.icons.outlined.KeyboardArrowUp
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.gestures.animateTo
+import androidx.compose.foundation.gestures.anchoredDraggable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.DraggableAnchors
+import androidx.compose.foundation.gestures.AnchoredDraggableState
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.animation.core.exponentialDecay
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -63,6 +73,7 @@ import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -120,6 +131,24 @@ import kotlin.math.roundToInt
 
 private val DockHeight = 64.dp
 
+private enum class MiniPlayerAnchor { Expanded, Minimized, Dismissed }
+
+private fun isWatchLikeUrl(url: String): Boolean {
+    val u = url.trim()
+    if (u.isBlank()) return false
+    val lower = u.lowercase()
+    val isYoutube = lower.startsWith("https://m.youtube.com") ||
+        lower.startsWith("https://www.youtube.com") ||
+        lower.startsWith("https://youtube.com") ||
+        lower.startsWith("https://music.youtube.com")
+    if (!isYoutube) return false
+    return lower.contains("/watch") ||
+        lower.contains("/shorts/") ||
+        lower.contains("youtu.be/") ||
+        (lower.startsWith("https://music.youtube.com") && (lower.contains("v=") || lower.contains("watch")))
+}
+
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun LightWutbScreen(
     statsStore: UsageStatsStore,
@@ -145,10 +174,35 @@ fun LightWutbScreen(
     var fullscreenView by remember { mutableStateOf<View?>(null) }
     var fullscreenCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
 
-    val isFullscreenVideo = fullscreenView != null
+    // Player WebView (lazy dual-WebView: Browse + Player)
+    var playerGeneration by remember { mutableIntStateOf(0) }
+    var playerWebViewRef by remember { mutableStateOf<WebView?>(null) }
+    var playerCurrentUrl by remember { mutableStateOf("") }
+    var playerPageTitle by remember { mutableStateOf("Now playing") }
+    var playerProgress by remember { mutableIntStateOf(0) }
+    var playerFullscreenView by remember { mutableStateOf<View?>(null) }
+    var playerFullscreenCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
+    var playerVisible by remember { mutableStateOf(false) }
+    var playerExpanded by remember { mutableStateOf(true) }
+    val density = LocalDensity.current
+    val playerAnchorState = remember {
+        AnchoredDraggableState(
+            initialValue = MiniPlayerAnchor.Minimized,
+            positionalThreshold = { distance -> distance * 0.35f },
+            velocityThreshold = { with(density) { 125.dp.toPx() } },
+            snapAnimationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+            decayAnimationSpec = exponentialDecay(),
+            confirmValueChange = { true }
+        )
+    }
+
+    val hasPlayer = playerVisible && playerWebViewRef != null
+    val isPlayerExpanded = hasPlayer && playerExpanded
+    val isFullscreenVideo = fullscreenView != null || playerFullscreenView != null
     val scrollChromeVisible = remember { mutableStateOf(true) }
     val dockVisible = !inPipMode && !isFullscreenVideo && (scrollChromeVisible.value || showStatsPanel || showDownloadSheet)
-    val downloadableUrl = remember(currentUrl) { MediaDownloader.downloadableUrl(currentUrl) }
+    val activeDownloadUrl = if (hasPlayer) playerCurrentUrl.ifBlank { currentUrl } else currentUrl
+    val downloadableUrl = remember(activeDownloadUrl) { MediaDownloader.downloadableUrl(activeDownloadUrl) }
 
     // Debug-only linkage self-test for the download extractor (emulator smoke test hook).
     val downloadSelfTest = remember(activity) {
@@ -362,8 +416,10 @@ fun LightWutbScreen(
         }
     }
 
+    val effectiveProgress = if (isPlayerExpanded) playerProgress else progress
+    val effectiveTitle = if (isPlayerExpanded) playerPageTitle.ifBlank { "Now playing" } else pageTitle
     val animatedProgress by animateFloatAsState(
-        targetValue = (progress / 100f).coerceIn(0f, 1f),
+        targetValue = (effectiveProgress / 100f).coerceIn(0f, 1f),
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioNoBouncy,
             stiffness = Spring.StiffnessMediumLow
@@ -371,10 +427,12 @@ fun LightWutbScreen(
         label = "loadProgress"
     )
     val railAlpha by animateFloatAsState(
-        targetValue = if (progress in 1..99) 1f else 0f,
+        targetValue = if (effectiveProgress in 1..99) 1f else 0f,
         animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium),
         label = "railAlpha"
     )
+
+    val browseNavInterceptor = remember { object { var intercept: ((String) -> Boolean)? = null } }
 
     val webView = remember(webViewGeneration) {
         createWutbWebView(
@@ -427,15 +485,75 @@ fun LightWutbScreen(
                 if (next != scrollChromeVisible.value) {
                     scrollChromeVisible.value = next
                 }
-            }
+            },
+            onInterceptNavigation = { url -> browseNavInterceptor.intercept?.invoke(url) == true }
         ).also { webViewRef = it }
     }
 
-    // Route lock-screen / notification transport commands into this WebView's media bridge.
-    LaunchedEffect(webView) {
-        PlaybackCoordinator.bindWebCommands(webView) { command ->
+    val playerWebView = remember(playerGeneration) {
+        if (!playerVisible && playerCurrentUrl.isBlank()) return@remember null
+        createWutbWebView(
+            context = context,
+            statsStore = statsStore,
+            initialUrl = playerCurrentUrl.ifBlank { mode.homeUrl },
+            onProgressChanged = { playerProgress = it },
+            onPageTitleChanged = { playerPageTitle = it.ifBlank { "Now playing" } },
+            onRendererGone = { playerGeneration += 1 },
+            onUrlChanged = { url -> playerCurrentUrl = url },
+            onFullscreenViewChanged = { view, callback ->
+                playerFullscreenView = view
+                playerFullscreenCallback = callback
+            },
+            onMicrophonePermissionRequest = { request ->
+                if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+                    PackageManager.PERMISSION_GRANTED
+                ) {
+                    runCatching {
+                        request.grant(arrayOf(android.webkit.PermissionRequest.RESOURCE_AUDIO_CAPTURE))
+                    }.onFailure {
+                        runCatching { request.deny() }
+                    }
+                } else {
+                    pendingMicWebRequest.value = request
+                    runCatching {
+                        micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                    }.onFailure {
+                        pendingMicWebRequest.value = null
+                        runCatching { request.deny() }
+                    }
+                }
+            },
+            onScroll = { _, _ -> }
+        ).also { playerWebViewRef = it }
+    }
+
+    browseNavInterceptor.intercept = intercept@{ url ->
+        if (!isWatchLikeUrl(url)) return@intercept false
+        val existing = playerWebViewRef
+        if (existing != null) {
+            playerCurrentUrl = url
+            playerVisible = true
+            playerExpanded = true
+            playerPageTitle = "Now playing"
+            existing.loadUrl(url)
+        } else {
+            playerCurrentUrl = url
+            playerVisible = true
+            playerExpanded = true
+            playerPageTitle = "Now playing"
+            playerGeneration += 1
+        }
+        scrollChromeVisible.value = true
+        true
+    }
+
+    // Route lock-screen / notification transport commands into the active media WebView.
+    val commandTargetWebView = if (hasPlayer) playerWebViewRef else webViewRef
+    LaunchedEffect(commandTargetWebView) {
+        val target = commandTargetWebView ?: return@LaunchedEffect
+        PlaybackCoordinator.bindWebCommands(target) { command ->
             runCatching {
-                webView.evaluateJavascript(
+                target.evaluateJavascript(
                     "window.__lightWutbMediaCommand && window.__lightWutbMediaCommand('$command');",
                     null
                 )
@@ -449,13 +567,70 @@ fun LightWutbScreen(
             if (webViewRef === webView) webViewRef = null
             runCatching {
                 (webView.parent as? ViewGroup)?.removeView(webView)
+                webView.stopLoading()
                 webView.destroy()
             }
         }
     }
 
+    DisposableEffect(playerWebView) {
+        val wv = playerWebView ?: return@DisposableEffect onDispose {}
+        onDispose {
+            PlaybackCoordinator.unbindWebCommands(wv)
+            runCatching { (wv.parent as? ViewGroup)?.removeView(wv) }
+            runCatching { wv.stopLoading() }
+            runCatching { wv.destroy() }
+        }
+    }
+
+    fun dismissPlayer() {
+        val wv = playerWebViewRef
+        if (wv != null) {
+            PlaybackCoordinator.unbindWebCommands(wv)
+        }
+        playerFullscreenView = null
+        playerFullscreenCallback = null
+        playerVisible = false
+        playerExpanded = false
+        playerCurrentUrl = ""
+        playerPageTitle = "Now playing"
+        playerProgress = 0
+        playerWebViewRef = null
+        // Trigger remember(playerGeneration) to return null; DisposableEffect destroys old WebView.
+        playerGeneration += 1
+        // Restore command routing to browse webview (key may not change if browse is still active target).
+        val browse = webViewRef
+        if (browse != null) {
+            PlaybackCoordinator.bindWebCommands(browse) { command ->
+                runCatching {
+                    browse.evaluateJavascript(
+                        "window.__lightWutbMediaCommand && window.__lightWutbMediaCommand('$command');",
+                        null
+                    )
+                }.onFailure { Log.w("LightWutbPlayback", "Media command '$command' failed", it) }
+            }
+        }
+    }
+
+    fun minimizePlayer() {
+        if (!hasPlayer) return
+        playerExpanded = false
+        scrollChromeVisible.value = true
+    }
+
+    fun expandPlayer() {
+        if (!hasPlayer) return
+        playerExpanded = true
+        scrollChromeVisible.value = true
+    }
+
     BackHandler(enabled = !inPipMode) {
         when {
+            playerFullscreenView != null -> {
+                playerFullscreenCallback?.onCustomViewHidden()
+                playerFullscreenView = null
+                playerFullscreenCallback = null
+            }
             fullscreenView != null -> {
                 fullscreenCallback?.onCustomViewHidden()
                 fullscreenView = null
@@ -463,6 +638,10 @@ fun LightWutbScreen(
             }
             showDownloadSheet -> showDownloadSheet = false
             showStatsPanel -> showStatsPanel = false
+            isPlayerExpanded -> {
+                // Non-destructive: minimize instead of stopping playback.
+                minimizePlayer()
+            }
             webViewRef?.canGoBack() == true -> {
                 scrollChromeVisible.value = true
                 webViewRef?.goBack()
@@ -498,7 +677,7 @@ fun LightWutbScreen(
                     )
                 ) { -it }
             ) {
-                StatusStrip(pageTitle = pageTitle, progress = animatedProgress, railAlpha = railAlpha)
+                StatusStrip(pageTitle = effectiveTitle, progress = animatedProgress, railAlpha = railAlpha)
             }
 
             Box(
@@ -512,6 +691,79 @@ fun LightWutbScreen(
                         modifier = Modifier.fillMaxSize()
                     )
                 }
+
+                // Expanded player (lazy dual-WebView: Browse + Player)
+                val expandedPlayer = if (isPlayerExpanded) playerWebView else null
+                if (expandedPlayer != null) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Obsidian)
+                    ) {
+                        // Drag handle / minimize affordance (1:1 vertical drag)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(28.dp)
+                                .background(Elevated)
+                                .pointerInput(hasPlayer) {
+                                    var dragTotal = 0f
+                                    detectVerticalDragGestures(
+                                        onDragEnd = {
+                                            if (dragTotal > 80f) minimizePlayer() else if (dragTotal < -80f) expandPlayer()
+                                            dragTotal = 0f
+                                        },
+                                        onVerticalDrag = { _, dragAmount ->
+                                            dragTotal += dragAmount
+                                        }
+                                    )
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(36.dp)
+                                    .height(4.dp)
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(Hairline)
+                            )
+                        }
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            key(playerGeneration) {
+                                AndroidView(
+                                    factory = { ctx ->
+                                        (expandedPlayer.parent as? ViewGroup)?.removeView(expandedPlayer)
+                                        FrameLayout(ctx).apply {
+                                            setBackgroundColor(android.graphics.Color.BLACK)
+                                            addView(
+                                                expandedPlayer,
+                                                FrameLayout.LayoutParams(
+                                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                                    ViewGroup.LayoutParams.MATCH_PARENT
+                                                )
+                                            )
+                                        }
+                                    },
+                                    update = { container ->
+                                        if (expandedPlayer.parent !== container) {
+                                            (expandedPlayer.parent as? ViewGroup)?.removeView(expandedPlayer)
+                                            container.removeAllViews()
+                                            container.addView(
+                                                expandedPlayer,
+                                                FrameLayout.LayoutParams(
+                                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                                    ViewGroup.LayoutParams.MATCH_PARENT
+                                                )
+                                            )
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+                        }
+                    }
+                }
+
 
                 StatsOverlay(
                     visible = showStatsPanel && dockVisible,
@@ -536,6 +788,140 @@ fun LightWutbScreen(
                     onChoose = { option, title -> enqueueWithPermission(option, title) },
                     modifier = Modifier.matchParentSize()
                 )
+            }
+
+            // Miniplayer bar (docked) — 1:1 draggable via AnchoredDraggableState
+            if (hasPlayer && !isPlayerExpanded && !inPipMode && !isFullscreenVideo) {
+                val miniBarHeight = 72.dp
+                val miniBarHeightPx = with(density) { miniBarHeight.toPx() }
+                var miniAnchorsReady by remember(playerGeneration) { mutableStateOf(false) }
+                LaunchedEffect(miniBarHeightPx, hasPlayer, isPlayerExpanded) {
+                    miniAnchorsReady = false
+                    val anchors = DraggableAnchors {
+                        MiniPlayerAnchor.Expanded at -with(density) { 96.dp.toPx() }
+                        MiniPlayerAnchor.Minimized at 0f
+                        MiniPlayerAnchor.Dismissed at miniBarHeightPx * 1.4f
+                    }
+                    playerAnchorState.updateAnchors(anchors, MiniPlayerAnchor.Minimized)
+                    runCatching { playerAnchorState.snapTo(MiniPlayerAnchor.Minimized) }
+                    miniAnchorsReady = true
+                }
+                LaunchedEffect(playerAnchorState.currentValue, miniAnchorsReady) {
+                    if (!miniAnchorsReady) return@LaunchedEffect
+                    when (playerAnchorState.currentValue) {
+                        MiniPlayerAnchor.Expanded -> if (hasPlayer && !isPlayerExpanded) expandPlayer()
+                        MiniPlayerAnchor.Dismissed -> if (hasPlayer) dismissPlayer()
+                        MiniPlayerAnchor.Minimized -> Unit
+                    }
+                }
+
+                val dragOffset = runCatching { playerAnchorState.offset }.getOrDefault(0f)
+                val safeOffset = if (dragOffset.isNaN()) 0f else dragOffset
+                var miniIsPlaying by remember { mutableStateOf(PlaybackCoordinator.currentVideoState().isPlaying) }
+                LaunchedEffect(hasPlayer, isPlayerExpanded) {
+                    while (true) {
+                        miniIsPlaying = PlaybackCoordinator.currentVideoState().isPlaying
+                        delay(500)
+                    }
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                        .height(miniBarHeight)
+                        .offset { IntOffset(0, safeOffset.roundToInt()) }
+                        .anchoredDraggable(playerAnchorState, Orientation.Vertical)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Elevated)
+                        .border(1.dp, Hairline, RoundedCornerShape(16.dp))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) { expandPlayer() }
+                        .padding(horizontal = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    // Mini video surface
+                    Box(
+                        modifier = Modifier
+                            .width(96.dp)
+                            .height(54.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Obsidian),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        val miniWv = playerWebViewRef
+                        if (miniWv != null) {
+                            key("mini-player-webview-$playerGeneration") {
+                                AndroidView(
+                                    factory = { ctx ->
+                                        (miniWv.parent as? ViewGroup)?.removeView(miniWv)
+                                        FrameLayout(ctx).apply {
+                                            addView(
+                                                miniWv,
+                                                FrameLayout.LayoutParams(
+                                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                                    ViewGroup.LayoutParams.MATCH_PARENT
+                                                )
+                                            )
+                                        }
+                                    },
+                                    update = { container ->
+                                        if (miniWv.parent !== container) {
+                                            (miniWv.parent as? ViewGroup)?.removeView(miniWv)
+                                            container.removeAllViews()
+                                            container.addView(
+                                                miniWv,
+                                                FrameLayout.LayoutParams(
+                                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                                    ViewGroup.LayoutParams.MATCH_PARENT
+                                                )
+                                            )
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.width(10.dp))
+
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = playerPageTitle.ifBlank { "Now playing" },
+                            color = TextPrimary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.W500,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "Swipe up to expand",
+                            color = TextTertiary,
+                            fontSize = 11.sp,
+                            maxLines = 1
+                        )
+                    }
+
+                    IconButton(onClick = {
+                        PlaybackCoordinator.onCommand(com.lightwutb.app.playback.PlaybackService.CMD_TOGGLE)
+                    }) {
+                        Icon(
+                            imageVector = if (miniIsPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+                            contentDescription = if (miniIsPlaying) "Pause" else "Play",
+                            tint = TextPrimary
+                        )
+                    }
+                    IconButton(onClick = { dismissPlayer() }) {
+                        Icon(
+                            imageVector = Icons.Outlined.Close,
+                            contentDescription = "Close miniplayer",
+                            tint = TextSecondary
+                        )
+                    }
+                }
             }
 
             AnimatedVisibility(
@@ -574,6 +960,9 @@ fun LightWutbScreen(
                         showStatsPanel = false
                         showDownloadSheet = false
                         scrollChromeVisible.value = true
+                        if (isPlayerExpanded) {
+                            minimizePlayer()
+                        }
                         val wv = webViewRef
                         if (wv != null) {
                             val onYouTube = currentUrl.startsWith("https://m.youtube.com") ||
@@ -625,7 +1014,7 @@ fun LightWutbScreen(
         }
 
         // Native fullscreen video host rendered above all chrome.
-        val activeFullscreenView = fullscreenView
+        val activeFullscreenView = fullscreenView ?: playerFullscreenView
         if (activeFullscreenView != null) {
             key(activeFullscreenView) {
                 AndroidView(

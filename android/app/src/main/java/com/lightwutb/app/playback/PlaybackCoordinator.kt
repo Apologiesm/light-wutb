@@ -35,6 +35,7 @@ data class VideoPlaybackState(
  */
 object PlaybackCoordinator {
     private const val TAG = "LightWutbPlayback"
+    private const val PIP_TAG = "LightWutbPip"
     private const val ARTWORK_USER_AGENT =
         "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
 
@@ -61,6 +62,7 @@ object PlaybackCoordinator {
     private var isFullscreen = false
     private var serviceStarted = false
     private var suppressedUntilNextPlay = false
+    private var userExplicitlyPaused = false
     private var mediaSession: MediaSessionCompat? = null
 
     private val artworkExecutor = Executors.newSingleThreadExecutor { runnable ->
@@ -155,8 +157,17 @@ object PlaybackCoordinator {
         positionSec = if (present) positionSeconds else 0.0
         isFullscreen = present && fullscreen
 
+        if (wasPlaying != isPlaying) {
+            Log.i(
+                PIP_TAG,
+                "Play state: $wasPlaying -> $isPlaying present=$present fullscreen=$fullscreen " +
+                    "userPaused=$userExplicitlyPaused suppressed=$suppressedUntilNextPlay"
+            )
+        }
+
         if (isPlaying) {
             suppressedUntilNextPlay = false
+            userExplicitlyPaused = false
             if (!wasPlaying) askForNotificationPermissionOnce()
         }
 
@@ -237,14 +248,34 @@ object PlaybackCoordinator {
         mainHandler.post {
             val ctx = appContext ?: return@post
             when (command) {
-                PlaybackService.CMD_PLAY -> dispatchToWeb("play")
-                PlaybackService.CMD_PAUSE -> dispatchToWeb("pause")
-                PlaybackService.CMD_TOGGLE -> dispatchToWeb("toggle")
+                PlaybackService.CMD_PLAY -> {
+                    Log.i(PIP_TAG, "User command=PLAY (userExplicitlyPaused=false)")
+                    userExplicitlyPaused = false
+                    suppressedUntilNextPlay = false
+                    dispatchToWeb("play")
+                }
+                PlaybackService.CMD_PAUSE -> {
+                    Log.i(PIP_TAG, "User command=PAUSE (userExplicitlyPaused=true)")
+                    userExplicitlyPaused = true
+                    dispatchToWeb("pause")
+                }
+                PlaybackService.CMD_TOGGLE -> {
+                    if (isPlaying) {
+                        Log.i(PIP_TAG, "User command=TOGGLE->PAUSE (userExplicitlyPaused=true)")
+                        userExplicitlyPaused = true
+                    } else {
+                        Log.i(PIP_TAG, "User command=TOGGLE->PLAY (userExplicitlyPaused=false)")
+                        userExplicitlyPaused = false
+                        suppressedUntilNextPlay = false
+                    }
+                    dispatchToWeb("toggle")
+                }
                 PlaybackService.CMD_PREVIOUS -> dispatchToWeb("previous")
                 PlaybackService.CMD_NEXT -> dispatchToWeb("next")
                 PlaybackService.CMD_SEEK_BACK -> dispatchToWeb("seekBack")
                 PlaybackService.CMD_SEEK_FORWARD -> dispatchToWeb("seekForward")
                 PlaybackService.CMD_CLOSE -> {
+                    Log.i(PIP_TAG, "User command=CLOSE")
                     suppressedUntilNextPlay = true
                     isPlaying = false
                     dispatchToWeb("pause")
@@ -304,6 +335,27 @@ object PlaybackCoordinator {
     internal fun currentArtist(): String = artist.ifBlank { "Light Wutb" }
 
     internal fun isCurrentlyPlaying(): Boolean = isPlaying
+
+    internal fun isUserExplicitlyPaused(): Boolean = userExplicitlyPaused
+
+    internal fun requestResumeForPip() {
+        mainHandler.post {
+            if (userExplicitlyPaused || suppressedUntilNextPlay) {
+                Log.i(PIP_TAG, "PiP resume skipped (userPaused=$userExplicitlyPaused suppressed=$suppressedUntilNextPlay)")
+                return@post
+            }
+            if (!hasMedia) {
+                Log.i(PIP_TAG, "PiP resume skipped (no media)")
+                return@post
+            }
+            if (isPlaying) {
+                Log.i(PIP_TAG, "PiP resume skipped (already playing)")
+                return@post
+            }
+            Log.i(PIP_TAG, "PiP resume: dispatching play")
+            dispatchToWeb("play")
+        }
+    }
 
     internal fun currentVideoState(): VideoPlaybackState = VideoPlaybackState(
         hasMedia = hasMedia,

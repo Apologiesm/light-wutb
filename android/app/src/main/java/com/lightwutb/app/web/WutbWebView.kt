@@ -20,6 +20,8 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import com.lightwutb.app.AdBlockBridge
 import com.lightwutb.app.data.UsageStatsStore
 import com.lightwutb.app.playback.PlaybackCoordinator
@@ -110,10 +112,14 @@ fun createWutbWebView(
     onUrlChanged: (String) -> Unit = {},
     onFullscreenViewChanged: (View?, WebChromeClient.CustomViewCallback?) -> Unit = { _, _ -> },
     onMicrophonePermissionRequest: (PermissionRequest) -> Unit = { it.deny() },
-    onScroll: (scrollY: Int, oldScrollY: Int) -> Unit = { _, _ -> }
+    onScroll: (scrollY: Int, oldScrollY: Int) -> Unit = { _, _ -> },
+    onInterceptNavigation: ((String) -> Boolean) = { false }
 ): WebView {
     val cleanScript = runCatching {
         context.assets.open("youtube_clean.js").bufferedReader().use { it.readText() }
+    }.getOrDefault("")
+    val visibilityShieldScript = runCatching {
+        context.assets.open("document_start_visibility.js").bufferedReader().use { it.readText() }
     }.getOrDefault("")
 
     if (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) {
@@ -176,6 +182,24 @@ fun createWutbWebView(
             onScroll(scrollY, oldScrollY)
         }
 
+        if (visibilityShieldScript.isNotBlank() &&
+            WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
+        ) {
+            runCatching {
+                WebViewCompat.addDocumentStartJavaScript(
+                    webView,
+                    visibilityShieldScript,
+                    setOf(
+                        "https://m.youtube.com",
+                        "https://www.youtube.com",
+                        "https://music.youtube.com"
+                    )
+                )
+            }.onFailure {
+                Log.w(TAG, "Failed to register document-start visibility shield", it)
+            }
+        }
+
         webChromeClient = object : WebChromeClient() {
             override fun onProgressChanged(view: WebView?, newProgress: Int) {
                 onProgressChanged(newProgress)
@@ -226,6 +250,14 @@ fun createWutbWebView(
              */
             @Volatile
             private var currentPageUrl: String = initialUrl
+
+            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                val url = request?.url?.toString().orEmpty()
+                if (url.isNotBlank() && onInterceptNavigation(url)) {
+                    return true
+                }
+                return super.shouldOverrideUrlLoading(view, request)
+            }
 
             private var mainFrameRetryCount = 0
             private var retryScheduled = false

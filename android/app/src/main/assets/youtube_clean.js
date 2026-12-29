@@ -5,6 +5,8 @@
     if (!root) return;
 
     // ---- Background playback: don't let YouTube pause itself when the page is hidden ----
+    // Primary shield runs at document start (WebViewCompat.addDocumentStartJavaScript).
+    // This keeps the defense when document-start scripts are unavailable.
     try {
       Object.defineProperty(Document.prototype, 'hidden', { get: () => false, configurable: true });
       Object.defineProperty(Document.prototype, 'webkitHidden', { get: () => false, configurable: true });
@@ -28,7 +30,10 @@
       // so the page never sees a background transition while Light Wutb is hidden.
       window.addEventListener('visibilitychange', swallowVisibilityChange, true);
       document.addEventListener('visibilitychange', swallowVisibilityChange, true);
+      window.addEventListener('webkitvisibilitychange', swallowVisibilityChange, true);
+      document.addEventListener('webkitvisibilitychange', swallowVisibilityChange, true);
       window.addEventListener('pagehide', swallowVisibilityChange, true);
+      document.addEventListener('pagehide', swallowVisibilityChange, true);
       window.addEventListener('freeze', swallowVisibilityChange, true);
       document.addEventListener('freeze', swallowVisibilityChange, true);
     } catch (_) {}
