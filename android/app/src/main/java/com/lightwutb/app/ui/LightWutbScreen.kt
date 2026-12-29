@@ -15,6 +15,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
@@ -266,61 +267,16 @@ fun LightWutbScreen(
                     )
                 }
 
-                // Scrim over the web content only, so the bottom dock stays interactive.
-                AnimatedVisibility(
+                // Stats scrim + telemetry sheet live above the web content, below the dock.
+                StatsOverlay(
                     visible = showStatsPanel && dockVisible,
-                    enter = fadeIn(
-                        animationSpec = spring(
-                            dampingRatio = Spring.DampingRatioNoBouncy,
-                            stiffness = Spring.StiffnessMediumLow
-                        )
-                    ),
-                    exit = fadeOut(
-                        animationSpec = spring(
-                            dampingRatio = Spring.DampingRatioNoBouncy,
-                            stiffness = Spring.StiffnessMedium
-                        )
-                    )
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(Color.Black.copy(alpha = 0.62f))
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null
-                            ) { showStatsPanel = false }
-                    )
-                }
-
-                // Telemetry sheet rises above the dock with a subtle spatial spring.
-                AnimatedVisibility(
-                    visible = showStatsPanel && dockVisible,
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth(),
-                    enter = slideInVertically(
-                        animationSpec = spring(
-                            dampingRatio = 0.68f,
-                            stiffness = 340f,
-                            visibilityThreshold = IntOffset.VisibilityThreshold
-                        )
-                    ) { it } + fadeIn(animationSpec = tween(160)),
-                    exit = slideOutVertically(
-                        animationSpec = spring(
-                            dampingRatio = Spring.DampingRatioNoBouncy,
-                            stiffness = 480f,
-                            visibilityThreshold = IntOffset.VisibilityThreshold
-                        )
-                    ) { it } + fadeOut(animationSpec = tween(120))
-                ) {
-                    StatsSheet(
-                        stats = stats,
-                        rustEngine = rustEngine,
-                        indicatorGlow = indicatorGlow,
-                        onReset = { statsStore.resetToday() }
-                    )
-                }
+                    stats = stats,
+                    rustEngine = rustEngine,
+                    indicatorGlow = indicatorGlow,
+                    onDismiss = { showStatsPanel = false },
+                    onReset = { statsStore.resetToday() },
+                    modifier = Modifier.matchParentSize()
+                )
             }
 
             // Thumb-first bottom command dock.
@@ -797,6 +753,76 @@ private fun RollingValue(
             maxLines = 1,
             softWrap = false
         )
+    }
+}
+
+@Composable
+private fun StatsOverlay(
+    visible: Boolean,
+    stats: DailyUsageSnapshot,
+    rustEngine: Boolean,
+    indicatorGlow: Float,
+    onDismiss: () -> Unit,
+    onReset: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(modifier = modifier) {
+        // Scrim covers the web content only, so the bottom dock stays interactive.
+        AnimatedVisibility(
+            visible = visible,
+            enter = fadeIn(
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessMediumLow
+                )
+            ),
+            exit = fadeOut(
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessMedium
+                )
+            )
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.62f))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onDismiss
+                    )
+            )
+        }
+
+        // Telemetry sheet rises above the dock with a subtle spatial spring.
+        AnimatedVisibility(
+            visible = visible,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth(),
+            enter = slideInVertically(
+                animationSpec = spring(
+                    dampingRatio = 0.68f,
+                    stiffness = 340f,
+                    visibilityThreshold = IntOffset.VisibilityThreshold
+                )
+            ) { it } + fadeIn(animationSpec = tween(160)),
+            exit = slideOutVertically(
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = 480f,
+                    visibilityThreshold = IntOffset.VisibilityThreshold
+                )
+            ) { it } + fadeOut(animationSpec = tween(120))
+        ) {
+            StatsSheet(
+                stats = stats,
+                rustEngine = rustEngine,
+                indicatorGlow = indicatorGlow,
+                onReset = onReset
+            )
+        }
     }
 }
 
