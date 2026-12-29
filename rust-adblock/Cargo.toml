@@ -1,0 +1,19 @@
+[package]
+name = "light_wutb_adblock"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "light_wutb_adblock"
+crate-type = ["cdylib"]
+
+[dependencies]
+adblock = "0.12"
+jni = "0.21"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

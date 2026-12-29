@@ -1,0 +1,31 @@
+# Light Wutb
+
+Ultra-light Android YouTube browser shell powered by **Kotlin + Jetpack Compose**, Android's built-in **WebView** (0 MB engine overhead), and Brave's **`adblock-rust`** compiled to a tiny native `.so` library via JNI.
+
+## Supported Processors (ABIs)
+The build outputs both ultra-light per-chip APKs and one universal APK:
+- **`arm64-v8a`** — Best & smallest for modern 64-bit ARM phones (e.g., **Meizu Lucky 08 / Snapdragon 7s Gen 2**, newer Snapdragon, Dimensity, Exynos, Tensor).
+- **`armeabi-v7a`** — Older 32-bit ARM phones.
+- **`x86_64` / `x86`** — Intel/AMD emulators, tablets, and Chromebooks.
+- **`universal`** — Single APK that works on any Android device above.
+
+## Features Included
+- **Rust `adblock-rust` Native Engine** (`rust-adblock/`) compiled for all 4 ABIs with `opt-level = "z"`, LTO, and symbol stripping.
+- **YouTube Cleanup & Ad-Skip Script** (`youtube_clean.js`) for hiding mobile ad slots and skipping in-stream ads.
+- **Daily Screen Time & Watch Tracker** (`UsageStatsStore.kt`) — locally tracks foreground screen time, unique videos watched (`/watch?v=...`), Shorts/Reels watched (`/shorts/...`), and ads blocked per day. Tap the shield or timer badge in the top bar to open the animated stats panel (with a Reset button).
+- **Sharp-Edged Dark UI + Animations** — black/deep-blue Compose UI, spring-animated loading bar, animated blocked counter, and Picture-in-Picture (PiP) mode.
+- **Automated GitHub Actions APK Builder** (`.github/workflows/build-apk.yml`) — push to GitHub and download the compiled APKs straight from the **Actions** tab.
+
+## Option 1: Build Automatically on GitHub (Easiest)
+1. Push this folder (including `.github/workflows/build-apk.yml`) to a GitHub repo.
+2. Open the **Actions** tab and wait for **Build Light Wutb APK** to finish.
+3. Download **`Light-Wutb-APKs`** from Artifacts and install `app-arm64-v8a-debug.apk` on your Meizu Lucky 08 (or `app-universal-debug.apk` if sharing with unknown devices).
+
+## Option 2: Build Locally
+```bash
+rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android i686-linux-android
+cargo install cargo-ndk
+cd rust-adblock
+cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 -t x86 -o ../android/app/src/main/jniLibs build --release
+```
+Then open `android/` in Android Studio or run `gradle assembleDebug`.

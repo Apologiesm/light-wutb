@@ -1,0 +1,23 @@
+! Light Wutb starter filter list (uBlock / EasyList compatible syntax)
+! Replace or extend this file with full EasyList / EasyPrivacy rules anytime.
+
+||doubleclick.net^
+||googlesyndication.com^
+||googleadservices.com^
+||adservice.google.com^
+||pagead2.googlesyndication.com^
+||ad.youtube.com^
+||ads.youtube.com^
+||youtube.com/api/stats/ads^
+||youtube.com/pagead/^
+||youtube.com/ptracking^
+||youtube.com/get_midroll_info^
+||youtube.com/pcs/activeview^
+||googlevideo.com/ptracking^
+||s.youtube.com/api/stats/ads^
+||static.doubleclick.net^
+||tpc.googlesyndication.com^
+||www.googletagmanager.com^
+||www.google-analytics.com^
+||analytics.google.com^
+||youtube.com/youtubei/v1/log_event^
