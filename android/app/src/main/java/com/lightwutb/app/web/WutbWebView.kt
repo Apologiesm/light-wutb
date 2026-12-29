@@ -35,11 +35,13 @@ private fun emptyResponse(): WebResourceResponse = WebResourceResponse(
 private class TrackerJsBridge(private val statsStore: UsageStatsStore) {
     @JavascriptInterface
     fun onVideoOpened(videoId: String) {
+        Log.i(TAG, "Tracked video: $videoId")
         statsStore.recordVideo(videoId)
     }
 
     @JavascriptInterface
     fun onShortOpened(shortId: String) {
+        Log.i(TAG, "Tracked short: $shortId")
         statsStore.recordShort(shortId)
     }
 }

@@ -84,6 +84,25 @@ else
   fail "screen time was not tracked in SharedPreferences"
 fi
 
+echo "== Verifying video & Shorts tracking via WebView DevTools Protocol =="
+adb forward tcp:9222 "localabstract:webview_devtools_remote_${PID}" || fail "adb forward to WebView devtools socket failed"
+CDP_VENV="/tmp/light-wutb-cdp-venv"
+python3 -m venv "$CDP_VENV" || fail "python venv creation failed"
+"$CDP_VENV/bin/pip" install --quiet websocket-client || fail "pip install websocket-client failed"
+"$CDP_VENV/bin/python" .github/scripts/verify-watch-stats.py || fail "watch stats CDP verification failed"
+sleep 1
+adb logcat -d -v threadtime > "$OUT/logcat.txt" || true
+STATS2="$(adb shell run-as "$PKG" cat shared_prefs/light_wutb_stats.xml 2>/dev/null | tr -d '\r' || true)"
+echo "$STATS2" > "$OUT/stats-after-watch.xml"
+if echo "$STATS2" | grep -qE 'name="videos_watched" value="[1-9][0-9]*"' \
+   && echo "$STATS2" | grep -qE 'name="shorts_watched" value="[1-9][0-9]*"'; then
+  echo "PASS: videos_watched and shorts_watched tracked via youtube_clean.js -> LightWutbTracker"
+else
+  echo "$STATS2"
+  grep -nE "LightWutbWebView" "$OUT/logcat.txt" || true
+  fail "video/Shorts watch stats were not persisted"
+fi
+
 if grep -qE "LightWutbWebView.*Blocked ad/tracker request" "$OUT/logcat.txt"; then
   echo "PASS: live ad/tracker request was blocked during the smoke test"
 else
