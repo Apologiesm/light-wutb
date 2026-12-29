@@ -1,8 +1,6 @@
 package com.lightwutb.app
 
-import android.app.ForegroundService
-import android.app.Notification
-import android.app.PendingIntent
+import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
@@ -66,7 +64,7 @@ class ForegroundService : Service() {
 
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
-            .setColor(Cobalt)
+            .setColor(androidx.graphics.Color.parseColor("#2563EB"))
             .setStyle(androidx.media.app.NotificationCompat.MediaStyle()
                 .setMediaSession(mediaSession!!.getSessionToken())
                 .setShowActionsForPausePlaySkipPause(true)
@@ -102,7 +100,7 @@ class ForegroundService : Service() {
         notification.contentIntent = pendingIntent
 
         context.startForeground(
-            ForegroundService.START_FOREGROUND_SERVICE,
+            Service.START_FOREGROUND,
             notification
         )
     }

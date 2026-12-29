@@ -47,7 +47,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.MusicNote
+import androidx.compose.material.icons.outlined.MusicNoteOff
 import androidx.compose.material.icons.outlined.PictureInPictureAlt
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Shield
@@ -116,8 +119,13 @@ fun LightWutbScreen(
     val isMusicMode = remember { prefsString("music_mode", "0") == "1" }
     val dockVisible = !inPipMode && !isFullscreenVideo
     val rustEngine = AdBlockBridge.isUsingRustEngine
+    val isMusicMode = remember { prefsString("music_mode", "0") == "1" }
 
     LaunchedEffect(isForeground) {
+        webViewRef?.loadUrl(if (isMusicMode) "https://music.youtube.com/" else "https://m.youtube.com/")
+    }
+
+    LaunchedEffect(isMusicMode) {
         webViewRef?.loadUrl(if (isMusicMode) "https://music.youtube.com/" else "https://m.youtube.com/")
     }
         while (isForeground) {
