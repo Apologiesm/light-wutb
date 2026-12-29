@@ -113,14 +113,20 @@ fun LightWutbScreen(
 
     val isFullscreenVideo = fullscreenView != null
     // Chrome (status strip + dock) tucks away in PiP and fullscreen video.
+    val isMusicMode = remember { prefsString("music_mode", "0") == "1" }
     val dockVisible = !inPipMode && !isFullscreenVideo
     val rustEngine = AdBlockBridge.isUsingRustEngine
 
     LaunchedEffect(isForeground) {
+        webViewRef?.loadUrl(if (isMusicMode) "https://music.youtube.com/" else "https://m.youtube.com/")
+    }
         while (isForeground) {
             delay(1000L)
             statsStore.addScreenTimeSecond()
         }
+    }
+    LaunchedEffect(isMusicMode) {
+        webViewRef?.loadUrl(if (isMusicMode) "https://music.youtube.com/" else "https://m.youtube.com/")
     }
 
     LaunchedEffect(inPipMode) {
@@ -453,6 +459,7 @@ private fun BottomCommandDock(
     onToggleStats: () -> Unit,
     onReload: () -> Unit,
     onPip: () -> Unit,
+    onModeToggle: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Row(
@@ -467,7 +474,16 @@ private fun BottomCommandDock(
             icon = Icons.Outlined.Home,
             label = "HOME",
             onClick = onHome,
-            modifier = Modifier.weight(0.9f)
+            modifier = Modifier.weight(0.85f)
+        )
+        DockDivider()
+        // Mode toggle: YouTube ⇄ YouTube Music
+        DockAction(
+            icon = if (isMusicMode) Icons.Outlined.MusicNoteOff else Icons.Outlined.MusicNote,
+            label = if (isMusicMode) "MUSIC" else "YOUTUBE",
+            tint = if (isMusicMode) CobaltBright else Cobalt,
+            onClick = { toggleMusicMode() },
+            modifier = Modifier.weight(0.7f)
         )
         DockDivider()
         DockTelemetry(
@@ -477,14 +493,22 @@ private fun BottomCommandDock(
             rustEngine = rustEngine,
             indicatorGlow = indicatorGlow,
             onClick = onToggleStats,
-            modifier = Modifier.weight(1.9f)
+            modifier = Modifier.weight(1.8f)
         )
         DockDivider()
         DockAction(
             icon = Icons.Outlined.Refresh,
             label = "RELOAD",
             onClick = onReload,
-            modifier = Modifier.weight(0.9f)
+            modifier = Modifier.weight(0.85f)
+        )
+        DockDivider()
+        DockAction(
+            icon = Icons.Outlined.FileDownload,
+            label = "DOWNLOAD",
+            tint = CobaltBright,
+            onClick = { showDownloadActionSheet() },
+            modifier = Modifier.weight(0.85f)
         )
         DockDivider()
         DockAction(
@@ -492,7 +516,7 @@ private fun BottomCommandDock(
             label = "PIP",
             tint = CobaltBright,
             onClick = onPip,
-            modifier = Modifier.weight(0.9f)
+            modifier = Modifier.weight(0.85f)
         )
     }
 }
@@ -1014,6 +1038,41 @@ private fun TactileResetButton(onClick: () -> Unit) {
     }
 }
 
+private fun toggleMusicMode() {
+        val current = prefsString("music_mode", "0")
+        val newMode = when (current) {
+            "0" -> "1"
+            "1" -> "0"
+            else -> "0"
+        }
+        val ctx = applicationContext
+        ctx.getSharedPreferences("light_wutb_prefs", Context.MODE_PRIVATE)
+            .edit()
+            .putString("music_mode", newMode)
+            .apply()
+    }
+
+    private fun showDownloadActionSheet() {
+        val dialog = androidx.appcompat.app.AlertDialog.Builder(applicationContext)
+            .setTitle("Download")
+            .setItems(arrayOf("Video (MP4)", "Audio only (M4A/MP3)", "Album/Playlist")) { which ->
+                when (which) {
+                    0 -> "Video"
+                    1 -> "Audio"
+                    2 -> "Album/Playlist"
+                }
+                // TODO: initiate download with chosen type
+                android.util.Log.i("LightWutb", "Download type selected: $which")
+            }
+            .create()
+        dialog.show()
+    }
+
+private fun prefsString(key: String, default: String): String {
+        val ctx = applicationContext
+        return ctx.getSharedPreferences("light_wutb_prefs", Context.MODE_PRIVATE)
+            .getString(key, default)
+    }
 private fun Context.findActivity(): Activity? {
     var current: Context = this
     while (current is ContextWrapper) {

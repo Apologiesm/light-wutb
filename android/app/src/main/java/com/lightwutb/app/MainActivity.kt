@@ -15,6 +15,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import com.lightwutb.app.data.UsageStatsStore
+import com.lightwutb.app.ForegroundService
 import com.lightwutb.app.ui.CrashScreen
 import com.lightwutb.app.ui.LightWutbScreen
 import com.lightwutb.app.ui.LightWutbTheme
@@ -38,6 +39,9 @@ class MainActivity : ComponentActivity() {
             AdBlockBridge.initialize(applicationContext)
         }
         statsStore = UsageStatsStore(applicationContext)
+
+        // Start foreground media service so audio survives Home press / lock-screen
+        ForegroundService.startForeground(this)
 
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.parseColor("#04060A")),
