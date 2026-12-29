@@ -40,8 +40,8 @@ class MainActivity : ComponentActivity() {
         statsStore = UsageStatsStore(applicationContext)
 
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.parseColor("#0B111C")),
-            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.parseColor("#06080D"))
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.parseColor("#04060A")),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.parseColor("#04060A"))
         )
 
         val pendingCrash = CrashCatcher.readPending(applicationContext)

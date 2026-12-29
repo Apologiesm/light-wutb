@@ -12,8 +12,9 @@ The build outputs both ultra-light per-chip APKs and one universal APK:
 ## Features Included
 - **Rust `adblock-rust` Native Engine** (`rust-adblock/`) compiled for all 4 ABIs with `opt-level = "z"`, LTO, and symbol stripping.
 - **YouTube Cleanup & Ad-Skip Script** (`youtube_clean.js`) for hiding mobile ad slots and skipping in-stream ads.
-- **Daily Screen Time & Watch Tracker** (`UsageStatsStore.kt`) — locally tracks foreground screen time, unique videos watched (`/watch?v=...`), Shorts/Reels watched (`/shorts/...`), and ads blocked per day. Tap the shield or timer badge in the top bar to open the animated stats panel (with a Reset button).
-- **Sharp-Edged Dark UI + Animations** — black/deep-blue Compose UI, spring-animated loading bar, animated blocked counter, and Picture-in-Picture (PiP) mode.
+- **Daily Screen Time & Watch Tracker** (`UsageStatsStore.kt`) — locally tracks foreground screen time, unique videos watched (`/watch?v=...`), Shorts/Reels watched (`/shorts/...`), and ads blocked per day. Tap the shield/timer cluster in the bottom command dock to open the animated stats sheet (with a Reset button).
+- **2026 Obsidian/Cobalt UI + Motion** — four-tier tonal obsidian palette (`#04060A` OLED base → elevated surfaces), sharp `0dp` corners, hairline borders, `#2563EB`/`#60A5FA` cobalt accents, and a thumb-first bottom command dock (Home, Shield stats with live blocked count + timer, Reload, PiP) that tucks away in PiP and fullscreen video. Spring-physics dock/sheet transitions, haptic press-sink controls, rolling monospace tabular counters, animated cobalt beam loader, and functional Picture-in-Picture (PiP) with native fullscreen video hosting.
+- **Generated Launcher Icon** — transparent obsidian prism + cobalt beam icon (`design/light-wutb-icon-transparent.png`) produced by `design/prepare_icons.py` using border-connected flood-fill background removal with alpha feathering and color bleed (zero black halo), plus adaptive foreground/background/monochrome layers, themed icon silhouette, and legacy mipmaps from `mdpi` to `xxxhdpi`.
 - **Automated GitHub Actions APK Builder** (`.github/workflows/build-apk.yml`) — push to GitHub and download the compiled APKs straight from the **Actions** tab.
 
 ## Option 1: Build Automatically on GitHub (Easiest)

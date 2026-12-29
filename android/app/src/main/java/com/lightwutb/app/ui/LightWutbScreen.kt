@@ -1,11 +1,17 @@
 package com.lightwutb.app.ui
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.WebChromeClient
 import android.webkit.WebView
+import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
@@ -15,10 +21,8 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
@@ -63,19 +67,30 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import com.lightwutb.app.AdBlockBridge
+import com.lightwutb.app.data.DailyUsageSnapshot
 import com.lightwutb.app.data.UsageStatsStore
 import com.lightwutb.app.web.createWutbWebView
 import kotlinx.coroutines.delay
+
+private val DockHeight = 58.dp
 
 @Composable
 fun LightWutbScreen(
@@ -85,17 +100,49 @@ fun LightWutbScreen(
     onEnterPip: () -> Unit
 ) {
     val context = LocalContext.current
+    val activity = remember(context) { context.findActivity() }
     val stats by statsStore.stats.collectAsState()
     var progress by remember { mutableIntStateOf(0) }
     var pageTitle by remember { mutableStateOf("LIGHT WUTB") }
     var showStatsPanel by remember { mutableStateOf(false) }
     var webViewGeneration by remember { mutableIntStateOf(0) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    var fullscreenView by remember { mutableStateOf<View?>(null) }
+    var fullscreenCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
+
+    val isFullscreenVideo = fullscreenView != null
+    // Chrome (status strip + dock) tucks away in PiP and fullscreen video.
+    val dockVisible = !inPipMode && !isFullscreenVideo
+    val rustEngine = AdBlockBridge.isUsingRustEngine
 
     LaunchedEffect(isForeground) {
         while (isForeground) {
             delay(1000L)
             statsStore.addScreenTimeSecond()
+        }
+    }
+
+    LaunchedEffect(inPipMode) {
+        if (inPipMode) showStatsPanel = false
+    }
+
+    LaunchedEffect(webViewGeneration) {
+        if (webViewGeneration > 0) showStatsPanel = false
+        fullscreenView = null
+        fullscreenCallback = null
+    }
+
+    // Immersive fullscreen video: hide system bars while the player is fullscreen.
+    DisposableEffect(isFullscreenVideo) {
+        val window = activity?.window
+        val controller = window?.let { WindowCompat.getInsetsController(it, it.decorView) }
+        if (isFullscreenVideo) {
+            controller?.systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller?.hide(WindowInsetsCompat.Type.systemBars())
+        }
+        onDispose {
+            if (isFullscreenVideo) controller?.show(WindowInsetsCompat.Type.systemBars())
         }
     }
 
@@ -110,11 +157,14 @@ fun LightWutbScreen(
 
     val railAlpha by animateFloatAsState(
         targetValue = if (progress in 1..99) 1f else 0f,
-        animationSpec = tween(durationMillis = 220),
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMedium
+        ),
         label = "railAlpha"
     )
 
-    // Subtle sharp scan-line opacity pulse on the active engine indicator bar
+    // Subtle engine heartbeat pulse on the cobalt accent bars.
     val infiniteTransition = rememberInfiniteTransition(label = "enginePulse")
     val indicatorGlow by infiniteTransition.animateFloat(
         initialValue = 0.45f,
@@ -132,7 +182,12 @@ fun LightWutbScreen(
             statsStore = statsStore,
             onProgressChanged = { progress = it },
             onPageTitleChanged = { pageTitle = it },
-            onRendererGone = { webViewGeneration += 1 }
+            onRendererGone = { webViewGeneration += 1 },
+            onFullscreenViewChanged = { view, callback ->
+                fullscreenView = view
+                fullscreenCallback = callback
+                if (view != null) showStatsPanel = false
+            }
         ).also { webViewRef = it }
     }
 
@@ -142,375 +197,802 @@ fun LightWutbScreen(
             // recreation already assigned the replacement WebView.
             if (webViewRef === webView) webViewRef = null
             runCatching {
-                (webView.parent as? android.view.ViewGroup)?.removeView(webView)
+                (webView.parent as? ViewGroup)?.removeView(webView)
                 webView.destroy()
             }
         }
     }
 
-    BackHandler(enabled = true) {
+    BackHandler(enabled = !inPipMode) {
         when {
+            fullscreenView != null -> {
+                fullscreenCallback?.onCustomViewHidden()
+                fullscreenView = null
+                fullscreenCallback = null
+            }
             showStatsPanel -> showStatsPanel = false
             webViewRef?.canGoBack() == true -> webViewRef?.goBack()
         }
     }
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(TrueBlack)
-            .statusBarsPadding()
-            .navigationBarsPadding()
+            .background(BaseDeep)
     ) {
-        // Hard-edged top command bar (auto-hides in Picture-in-Picture)
-        AnimatedVisibility(
-            visible = !inPipMode,
-            enter = slideInVertically(tween(240, easing = FastOutSlowInEasing)) { -it } + fadeIn(),
-            exit = slideOutVertically(tween(180)) { -it } + fadeOut()
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(BaseDeep)
+                .then(if (dockVisible) Modifier.statusBarsPadding() else Modifier)
         ) {
-            Column {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(44.dp)
-                        .background(Obsidian)
-                        .padding(horizontal = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    // Left cluster: sharp shield counter + sharp timer + title
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        val panelBorder by animateColorAsState(
-                            targetValue = if (showStatsPanel) Cobalt else Hairline,
-                            animationSpec = tween(180),
-                            label = "panelBorder"
-                        )
-                        val panelBg by animateColorAsState(
-                            targetValue = if (showStatsPanel) Cobalt.copy(alpha = 0.14f) else CarbonPanel,
-                            animationSpec = tween(180),
-                            label = "panelBg"
-                        )
+            // Slim obsidian status strip + animated cobalt loading beam.
+            AnimatedVisibility(
+                visible = dockVisible,
+                enter = slideInVertically(
+                    animationSpec = spring(
+                        dampingRatio = 0.72f,
+                        stiffness = 420f,
+                        visibilityThreshold = IntOffset.VisibilityThreshold
+                    )
+                ) { -it } + fadeIn(animationSpec = tween(180)),
+                exit = slideOutVertically(
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = 520f,
+                        visibilityThreshold = IntOffset.VisibilityThreshold
+                    )
+                ) { -it } + fadeOut(animationSpec = tween(120))
+            ) {
+                Column {
+                    TopStatusStrip(
+                        pageTitle = pageTitle,
+                        rustEngine = rustEngine,
+                        indicatorGlow = indicatorGlow
+                    )
+                    LoadingBeam(progress = animatedProgress, alpha = railAlpha)
+                }
+            }
 
-                        // Combined Shield + Live Timer razor-edged telemetry trigger
-                        Row(
-                            modifier = Modifier
-                                .height(28.dp)
-                                .background(panelBg)
-                                .border(1.dp, panelBorder)
-                                .clickable { showStatsPanel = !showStatsPanel },
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            // Vertical live cobalt bar (zero circles!)
-                            Box(
-                                modifier = Modifier
-                                    .width(2.dp)
-                                    .fillMaxHeight()
-                                    .alpha(if (AdBlockBridge.isUsingRustEngine) indicatorGlow else 0.7f)
-                                    .background(if (AdBlockBridge.isUsingRustEngine) Cobalt else CobaltBright)
-                            )
-
-                            Row(
-                                modifier = Modifier.padding(horizontal = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Shield,
-                                    contentDescription = "Blocked ads",
-                                    tint = CobaltBright,
-                                    modifier = Modifier.size(12.dp)
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                AnimatedContent(
-                                    targetState = stats.adsBlocked,
-                                    transitionSpec = {
-                                        (slideInVertically(tween(180)) { it / 2 } + fadeIn(tween(140))) togetherWith
-                                            (slideOutVertically(tween(120)) { -it / 2 } + fadeOut(tween(100)))
-                                    },
-                                    label = "adsRoll"
-                                ) { count ->
-                                    Text(
-                                        text = "$count",
-                                        style = TextStyle(
-                                            color = SignalWhite,
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            fontFamily = FontFamily.Monospace,
-                                            fontFeatureSettings = "tnum"
-                                        )
-                                    )
-                                }
-                            }
-
-                            Box(
-                                modifier = Modifier
-                                    .width(1.dp)
-                                    .height(14.dp)
-                                    .background(Hairline)
-                            )
-
-                            Box(modifier = Modifier.padding(horizontal = 7.dp)) {
-                                Text(
-                                    text = UsageStatsStore.formatDuration(stats.screenTimeSeconds),
-                                    style = TextStyle(
-                                        color = CobaltBright,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontFeatureSettings = "tnum"
-                                    )
-                                )
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.width(10.dp))
-
-                        Text(
-                            text = pageTitle.uppercase(),
-                            color = SteelMuted,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Medium,
-                            letterSpacing = 1.2.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-
-                    // Right cluster: crisp square hairline controls (no round ripple circles)
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        SharpIconButton(
-                            icon = Icons.Outlined.Home,
-                            contentDescription = "Home",
-                            onClick = { webViewRef?.loadUrl("https://m.youtube.com/") }
-                        )
-                        SharpIconButton(
-                            icon = Icons.Outlined.Refresh,
-                            contentDescription = "Reload",
-                            onClick = { webViewRef?.reload() }
-                        )
-                        SharpIconButton(
-                            icon = Icons.Outlined.PictureInPictureAlt,
-                            contentDescription = "Picture in Picture",
-                            tint = CobaltBright,
-                            onClick = onEnterPip
-                        )
-                    }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+            ) {
+                key(webViewGeneration) {
+                    AndroidView(
+                        factory = { webView },
+                        modifier = Modifier.fillMaxSize()
+                    )
                 }
 
-                // Expandable telemetry HUD panel — sharp vertical wipe, zero rounded corners
+                // Scrim over the web content only, so the bottom dock stays interactive.
                 AnimatedVisibility(
-                    visible = showStatsPanel,
-                    enter = expandVertically(
-                        animationSpec = tween(240, easing = FastOutSlowInEasing),
-                        expandFrom = Alignment.Top
-                    ) + fadeIn(tween(180)),
-                    exit = shrinkVertically(
-                        animationSpec = tween(180, easing = FastOutSlowInEasing),
-                        shrinkTowards = Alignment.Top
-                    ) + fadeOut(tween(120))
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(CarbonPanel)
-                            .border(width = 1.dp, color = Hairline)
-                            .padding(horizontal = 10.dp, vertical = 10.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Box(
-                                    modifier = Modifier
-                                        .width(6.dp)
-                                        .height(6.dp)
-                                        .background(if (AdBlockBridge.isUsingRustEngine) Cobalt else CobaltBright)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = if (AdBlockBridge.isUsingRustEngine) {
-                                        "RUST ENGINE  •  ${stats.dateKey}"
-                                    } else {
-                                        "FALLBACK GUARD  •  ${stats.dateKey}"
-                                    },
-                                    color = SteelMuted,
-                                    fontSize = 9.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    letterSpacing = 1.4.sp,
-                                    fontFamily = FontFamily.Monospace
-                                )
-                            }
-
-                            Box(
-                                modifier = Modifier
-                                    .border(1.dp, Hairline)
-                                    .clickable { statsStore.resetToday() }
-                                    .padding(horizontal = 8.dp, vertical = 3.dp)
-                            ) {
-                                Text(
-                                    text = "RESET",
-                                    color = SteelMuted,
-                                    fontSize = 9.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    letterSpacing = 1.2.sp,
-                                    fontFamily = FontFamily.Monospace
-                                )
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(8.dp))
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            SharpStatCell(
-                                label = "SCREEN TIME",
-                                value = UsageStatsStore.formatDuration(stats.screenTimeSeconds),
-                                modifier = Modifier.weight(1f)
-                            )
-                            SharpStatCell(
-                                label = "VIDEOS",
-                                value = "${stats.videosWatched}",
-                                modifier = Modifier.weight(1f)
-                            )
-                            SharpStatCell(
-                                label = "SHORTS",
-                                value = "${stats.shortsWatched}",
-                                modifier = Modifier.weight(1f)
-                            )
-                            SharpStatCell(
-                                label = "BLOCKED",
-                                value = "${stats.adsBlocked}",
-                                valueColor = CobaltBright,
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    }
-                }
-
-                // Razor-thin bottom hairline + animated cobalt loading beam
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(1.dp)
-                        .background(Hairline)
+                    visible = showStatsPanel && dockVisible,
+                    enter = fadeIn(
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = Spring.StiffnessMediumLow
+                        )
+                    ),
+                    exit = fadeOut(
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = Spring.StiffnessMedium
+                        )
+                    )
                 ) {
                     Box(
                         modifier = Modifier
-                            .fillMaxHeight()
-                            .fillMaxWidth(animatedProgress)
-                            .alpha(railAlpha)
-                            .background(
-                                Brush.horizontalGradient(
-                                    colors = listOf(Cobalt.copy(alpha = 0.25f), Cobalt, CobaltBright)
-                                )
-                            )
+                            .fillMaxSize()
+                            .background(Color.Black.copy(alpha = 0.62f))
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null
+                            ) { showStatsPanel = false }
+                    )
+                }
+
+                // Telemetry sheet rises above the dock with a subtle spatial spring.
+                AnimatedVisibility(
+                    visible = showStatsPanel && dockVisible,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth(),
+                    enter = slideInVertically(
+                        animationSpec = spring(
+                            dampingRatio = 0.68f,
+                            stiffness = 340f,
+                            visibilityThreshold = IntOffset.VisibilityThreshold
+                        )
+                    ) { it } + fadeIn(animationSpec = tween(160)),
+                    exit = slideOutVertically(
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = 480f,
+                            visibilityThreshold = IntOffset.VisibilityThreshold
+                        )
+                    ) { it } + fadeOut(animationSpec = tween(120))
+                ) {
+                    StatsSheet(
+                        stats = stats,
+                        rustEngine = rustEngine,
+                        indicatorGlow = indicatorGlow,
+                        onReset = { statsStore.resetToday() }
                     )
                 }
             }
+
+            // Thumb-first bottom command dock.
+            AnimatedVisibility(
+                visible = dockVisible,
+                enter = slideInVertically(
+                    animationSpec = spring(
+                        dampingRatio = 0.72f,
+                        stiffness = 400f,
+                        visibilityThreshold = IntOffset.VisibilityThreshold
+                    )
+                ) { it } + fadeIn(animationSpec = tween(200)),
+                exit = slideOutVertically(
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = 500f,
+                        visibilityThreshold = IntOffset.VisibilityThreshold
+                    )
+                ) { it } + fadeOut(animationSpec = tween(120))
+            ) {
+                BottomCommandDock(
+                    stats = stats,
+                    statsActive = showStatsPanel,
+                    rustEngine = rustEngine,
+                    indicatorGlow = indicatorGlow,
+                    onHome = { webViewRef?.loadUrl("https://m.youtube.com/") },
+                    onToggleStats = { showStatsPanel = !showStatsPanel },
+                    onReload = { webViewRef?.reload() },
+                    onPip = onEnterPip,
+                    modifier = Modifier
+                        .navigationBarsPadding()
+                        .padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 10.dp)
+                )
+            }
         }
 
-        key(webViewGeneration) {
-            AndroidView(
-                factory = { webView },
+        // Native fullscreen video host rendered above all chrome.
+        val activeFullscreenView = fullscreenView
+        if (activeFullscreenView != null) {
+            key(activeFullscreenView) {
+                AndroidView(
+                    factory = { ctx ->
+                        FrameLayout(ctx).apply {
+                            setBackgroundColor(android.graphics.Color.BLACK)
+                            (activeFullscreenView.parent as? ViewGroup)?.removeView(activeFullscreenView)
+                            addView(
+                                activeFullscreenView,
+                                FrameLayout.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                    ViewGroup.LayoutParams.MATCH_PARENT
+                                )
+                            )
+                        }
+                    },
+                    onRelease = { container ->
+                        (activeFullscreenView.parent as? ViewGroup)?.removeView(activeFullscreenView)
+                        container.removeAllViews()
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TopStatusStrip(
+    pageTitle: String,
+    rustEngine: Boolean,
+    indicatorGlow: Float
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(32.dp)
+            .background(SurfaceElevated)
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .width(2.dp)
+                .height(13.dp)
+                .alpha(if (rustEngine) indicatorGlow else 0.55f)
+                .background(if (rustEngine) CobaltBright else Cobalt)
+        )
+        Spacer(modifier = Modifier.width(7.dp))
+        Text(
+            text = "LIGHT WUTB",
+            color = SignalWhite,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 1.6.sp,
+            fontFamily = FontFamily.Monospace,
+            maxLines = 1
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Box(
+            modifier = Modifier
+                .width(1.dp)
+                .height(11.dp)
+                .background(HairlineStrong)
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+            text = pageTitle.uppercase(),
+            color = SteelMuted,
+            fontSize = 9.sp,
+            fontWeight = FontWeight.Medium,
+            letterSpacing = 1.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .weight(1f)
+                    .size(5.dp)
+                    .background(if (rustEngine) CobaltBright else Danger)
+            )
+            Spacer(modifier = Modifier.width(5.dp))
+            Text(
+                text = if (rustEngine) "RUST ENGINE" else "FALLBACK",
+                color = if (rustEngine) CobaltBright else TextSecondary,
+                fontSize = 8.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 1.2.sp,
+                fontFamily = FontFamily.Monospace,
+                maxLines = 1
             )
         }
     }
 }
 
 @Composable
-private fun SharpIconButton(
-    icon: ImageVector,
-    contentDescription: String,
-    tint: Color = SignalWhite,
-    onClick: () -> Unit
-) {
-    val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
-    val borderColor by animateColorAsState(
-        targetValue = if (pressed) Cobalt else Hairline,
-        animationSpec = tween(100),
-        label = "btnBorder"
-    )
-    val bgColor by animateColorAsState(
-        targetValue = if (pressed) Cobalt.copy(alpha = 0.22f) else CarbonPanel,
-        animationSpec = tween(100),
-        label = "btnBg"
-    )
-
+private fun LoadingBeam(progress: Float, alpha: Float) {
     Box(
         modifier = Modifier
-            .size(28.dp)
-            .background(bgColor)
-            .border(1.dp, borderColor)
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                onClick = onClick
-            ),
-        contentAlignment = Alignment.Center
+            .fillMaxWidth()
+            .height(2.dp)
+            .background(Hairline)
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = contentDescription,
-            tint = tint,
-            modifier = Modifier.size(14.dp)
+        Box(
+            modifier = Modifier
+                .fillMaxHeight()
+                .fillMaxWidth(progress.coerceIn(0f, 1f))
+                .alpha(alpha)
+                .background(
+                    Brush.horizontalGradient(
+                        colors = listOf(Cobalt.copy(alpha = 0.12f), Cobalt, CobaltBright)
+                    )
+                ),
+            contentAlignment = Alignment.CenterEnd
+        ) {
+            // Bright cobalt leading tip of the beam.
+            Box(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .width(3.dp)
+                    .background(CobaltPale)
+            )
+        }
+    }
+}
+
+@Composable
+private fun BottomCommandDock(
+    stats: DailyUsageSnapshot,
+    statsActive: Boolean,
+    rustEngine: Boolean,
+    indicatorGlow: Float,
+    onHome: () -> Unit,
+    onToggleStats: () -> Unit,
+    onReload: () -> Unit,
+    onPip: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(DockHeight)
+            .background(SurfaceElevated)
+            .border(1.dp, Hairline),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        DockAction(
+            icon = Icons.Outlined.Home,
+            label = "HOME",
+            onClick = onHome,
+            modifier = Modifier.weight(0.9f)
+        )
+        DockDivider()
+        DockTelemetry(
+            adsBlocked = stats.adsBlocked,
+            timer = UsageStatsStore.formatDuration(stats.screenTimeSeconds),
+            active = statsActive,
+            rustEngine = rustEngine,
+            indicatorGlow = indicatorGlow,
+            onClick = onToggleStats,
+            modifier = Modifier.weight(1.9f)
+        )
+        DockDivider()
+        DockAction(
+            icon = Icons.Outlined.Refresh,
+            label = "RELOAD",
+            onClick = onReload,
+            modifier = Modifier.weight(0.9f)
+        )
+        DockDivider()
+        DockAction(
+            icon = Icons.Outlined.PictureInPictureAlt,
+            label = "PIP",
+            tint = CobaltBright,
+            onClick = onPip,
+            modifier = Modifier.weight(0.9f)
         )
     }
 }
 
 @Composable
-private fun SharpStatCell(
+private fun DockDivider() {
+    Box(
+        modifier = Modifier
+            .width(1.dp)
+            .fillMaxHeight()
+            .background(Hairline)
+    )
+}
+
+@Composable
+private fun DockAction(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    tint: Color = SignalWhite
+) {
+    val haptics = LocalHapticFeedback.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed) 0.92f else 1f,
+        animationSpec = spring(dampingRatio = 0.55f, stiffness = 900f),
+        label = "dockPressScale"
+    )
+    val bg by animateColorAsState(
+        targetValue = if (pressed) SurfaceOverlay else Color.Transparent,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMedium
+        ),
+        label = "dockBg"
+    )
+    val contentTint by animateColorAsState(
+        targetValue = if (pressed) CobaltBright else tint,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMedium
+        ),
+        label = "dockTint"
+    )
+
+    Column(
+        modifier = modifier
+            .fillMaxHeight()
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+            }
+            .background(bg)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null
+            ) {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onClick()
+            },
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = contentTint,
+            modifier = Modifier.size(19.dp)
+        )
+        Spacer(modifier = Modifier.height(3.dp))
+        Text(
+            text = label,
+            color = if (pressed) SignalWhite else SteelMuted,
+            fontSize = 8.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 1.1.sp,
+            fontFamily = FontFamily.Monospace,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun DockTelemetry(
+    adsBlocked: Int,
+    timer: String,
+    active: Boolean,
+    rustEngine: Boolean,
+    indicatorGlow: Float,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val haptics = LocalHapticFeedback.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed) 0.96f else 1f,
+        animationSpec = spring(dampingRatio = 0.55f, stiffness = 900f),
+        label = "telemetryPressScale"
+    )
+    val bg by animateColorAsState(
+        targetValue = when {
+            pressed -> SurfaceOverlay
+            active -> Cobalt.copy(alpha = 0.18f)
+            else -> SurfaceSecondary
+        },
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMedium
+        ),
+        label = "telemetryBg"
+    )
+    val border by animateColorAsState(
+        targetValue = when {
+            active -> Cobalt
+            pressed -> HairlineActive
+            else -> Hairline
+        },
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMedium
+        ),
+        label = "telemetryBorder"
+    )
+    val accentAlpha by animateFloatAsState(
+        targetValue = when {
+            active -> 1f
+            rustEngine -> indicatorGlow
+            else -> 0.55f
+        },
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMedium
+        ),
+        label = "telemetryAccent"
+    )
+
+    Box(
+        modifier = modifier
+            .fillMaxHeight()
+            .padding(horizontal = 5.dp, vertical = 6.dp)
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+            }
+            .background(bg)
+            .border(1.dp, border)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null
+            ) {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onClick()
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .width(2.dp)
+                    .height(28.dp)
+                    .alpha(accentAlpha)
+                    .background(if (rustEngine) CobaltBright else Cobalt)
+            )
+            Spacer(modifier = Modifier.width(7.dp))
+            Column(verticalArrangement = Arrangement.Center) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Outlined.Shield,
+                        contentDescription = "Ads blocked",
+                        tint = CobaltBright,
+                        modifier = Modifier.size(11.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    RollingValue(
+                        value = adsBlocked.toString(),
+                        color = SignalWhite,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text(
+                        text = "BLOCKED",
+                        color = SteelMuted,
+                        fontSize = 7.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = 0.9.sp,
+                        fontFamily = FontFamily.Monospace,
+                        maxLines = 1
+                    )
+                }
+                Spacer(modifier = Modifier.height(3.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    RollingValue(
+                        value = timer,
+                        color = if (active) CobaltPale else CobaltBright,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text(
+                        text = "TIME",
+                        color = SteelMuted,
+                        fontSize = 7.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = 0.9.sp,
+                        fontFamily = FontFamily.Monospace,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RollingValue(
+    value: String,
+    color: Color,
+    fontSize: TextUnit,
+    fontWeight: FontWeight,
+    modifier: Modifier = Modifier
+) {
+    AnimatedContent(
+        targetState = value,
+        modifier = modifier,
+        transitionSpec = {
+            (slideInVertically(
+                animationSpec = spring(
+                    dampingRatio = 0.68f,
+                    stiffness = 520f,
+                    visibilityThreshold = IntOffset.VisibilityThreshold
+                )
+            ) { height -> height } + fadeIn(animationSpec = tween(140))) togetherWith
+                (slideOutVertically(
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = 640f,
+                        visibilityThreshold = IntOffset.VisibilityThreshold
+                    )
+                ) { height -> -height } + fadeOut(animationSpec = tween(100)))
+        },
+        label = "rollingValue"
+    ) { displayed ->
+        Text(
+            text = displayed,
+            style = TextStyle(
+                color = color,
+                fontSize = fontSize,
+                fontWeight = fontWeight,
+                fontFamily = FontFamily.Monospace,
+                fontFeatureSettings = "tnum",
+                lineHeight = fontSize * 1.08f,
+                letterSpacing = 0.sp
+            ),
+            maxLines = 1,
+            softWrap = false
+        )
+    }
+}
+
+@Composable
+private fun StatsSheet(
+    stats: DailyUsageSnapshot,
+    rustEngine: Boolean,
+    indicatorGlow: Float,
+    onReset: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(SurfaceElevated)
+            .border(1.dp, HairlineStrong)
+    ) {
+        // Sharp cobalt top beam.
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(2.dp)
+                .background(
+                    Brush.horizontalGradient(
+                        colors = listOf(Cobalt, CobaltBright, Cobalt.copy(alpha = 0.35f))
+                    )
+                )
+        )
+        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .width(4.dp)
+                            .height(24.dp)
+                            .alpha(if (rustEngine) indicatorGlow else 0.6f)
+                            .background(if (rustEngine) CobaltBright else Danger)
+                    )
+                    Spacer(modifier = Modifier.width(9.dp))
+                    Column {
+                        Text(
+                            text = if (rustEngine) "RUST ADBLOCK ENGINE" else "FALLBACK GUARD",
+                            color = SignalWhite,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.3.sp,
+                            fontFamily = FontFamily.Monospace,
+                            maxLines = 1
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "TODAY  •  ${stats.dateKey}",
+                            color = SteelMuted,
+                            fontSize = 8.sp,
+                            fontWeight = FontWeight.Medium,
+                            letterSpacing = 1.1.sp,
+                            fontFamily = FontFamily.Monospace,
+                            maxLines = 1
+                        )
+                    }
+                }
+                TactileResetButton(onClick = onReset)
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                StatCell(
+                    label = "SCREEN TIME",
+                    value = UsageStatsStore.formatDuration(stats.screenTimeSeconds),
+                    modifier = Modifier.weight(1f)
+                )
+                StatCell(
+                    label = "BLOCKED ADS",
+                    value = stats.adsBlocked.toString(),
+                    valueColor = CobaltBright,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                StatCell(
+                    label = "VIDEOS WATCHED",
+                    value = stats.videosWatched.toString(),
+                    modifier = Modifier.weight(1f)
+                )
+                StatCell(
+                    label = "SHORTS WATCHED",
+                    value = stats.shortsWatched.toString(),
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatCell(
     label: String,
     value: String,
-    valueColor: Color = SignalWhite,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    valueColor: Color = SignalWhite
 ) {
     Column(
         modifier = modifier
-            .background(Obsidian)
+            .background(SurfaceSecondary)
             .border(1.dp, Hairline)
-            .padding(horizontal = 8.dp, vertical = 7.dp)
+            .padding(horizontal = 11.dp, vertical = 10.dp)
     ) {
         Text(
             text = label,
             color = SteelMuted,
             fontSize = 8.sp,
-            fontWeight = FontWeight.Medium,
-            letterSpacing = 1.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 1.1.sp,
+            fontFamily = FontFamily.Monospace,
             maxLines = 1
         )
-        Spacer(modifier = Modifier.height(3.dp))
-        AnimatedContent(
-            targetState = value,
-            transitionSpec = {
-                (slideInVertically(tween(180)) { it / 2 } + fadeIn(tween(140))) togetherWith
-                    (slideOutVertically(tween(120)) { -it / 2 } + fadeOut(tween(100)))
-            },
-            label = "statRoll"
-        ) { displayed ->
-            Text(
-                text = displayed,
-                style = TextStyle(
-                    color = valueColor,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold,
-                    fontFamily = FontFamily.Monospace,
-                    fontFeatureSettings = "tnum"
-                ),
-                maxLines = 1
-            )
-        }
+        Spacer(modifier = Modifier.height(5.dp))
+        RollingValue(
+            value = value,
+            color = valueColor,
+            fontSize = 19.sp,
+            fontWeight = FontWeight.Bold
+        )
     }
+}
+
+@Composable
+private fun TactileResetButton(onClick: () -> Unit) {
+    val haptics = LocalHapticFeedback.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.93f else 1f,
+        animationSpec = spring(dampingRatio = 0.55f, stiffness = 900f),
+        label = "resetPressScale"
+    )
+    val bg by animateColorAsState(
+        targetValue = if (pressed) Cobalt.copy(alpha = 0.34f) else Cobalt.copy(alpha = 0.16f),
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMedium
+        ),
+        label = "resetBg"
+    )
+    val border by animateColorAsState(
+        targetValue = if (pressed) CobaltBright else HairlineActive,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMedium
+        ),
+        label = "resetBorder"
+    )
+    Box(
+        modifier = Modifier
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .background(bg)
+            .border(1.dp, border)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null
+            ) {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onClick()
+            }
+            .padding(horizontal = 11.dp, vertical = 7.dp)
+    ) {
+        Text(
+            text = "RESET",
+            color = CobaltPale,
+            fontSize = 9.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 1.3.sp,
+            fontFamily = FontFamily.Monospace
+        )
+    }
+}
+
+private fun Context.findActivity(): Activity? {
+    var current: Context = this
+    while (current is ContextWrapper) {
+        if (current is Activity) return current
+        current = current.baseContext
+    }
+    return null
 }

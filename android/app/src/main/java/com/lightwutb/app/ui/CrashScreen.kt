@@ -26,7 +26,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /**
- * Sharp pure-black crash report view shown on the next launch after any uncaught exception.
+ * Sharp obsidian crash report view shown on the next launch after any uncaught exception.
  * Same design language as the main UI: 0dp corners, hairline borders, cobalt accents, monospace.
  */
 @Composable
@@ -34,7 +34,7 @@ fun CrashScreen(report: String, onDismiss: () -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(TrueBlack)
+            .background(BaseDeep)
             .statusBarsPadding()
             .navigationBarsPadding()
             .padding(12.dp)
@@ -73,7 +73,7 @@ fun CrashScreen(report: String, onDismiss: () -> Unit) {
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
-                .background(CarbonPanel)
+                .background(SurfaceElevated)
                 .border(1.dp, Hairline)
                 .verticalScroll(rememberScrollState())
                 .padding(10.dp)
@@ -93,7 +93,7 @@ fun CrashScreen(report: String, onDismiss: () -> Unit) {
             modifier = Modifier
                 .fillMaxWidth()
                 .height(40.dp)
-                .background(Cobalt.copy(alpha = 0.18f))
+                .background(Cobalt.copy(alpha = 0.16f))
                 .border(1.dp, Cobalt)
                 .clickable(onClick = onDismiss),
             contentAlignment = Alignment.Center

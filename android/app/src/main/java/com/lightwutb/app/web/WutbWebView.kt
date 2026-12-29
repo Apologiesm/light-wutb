@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.graphics.Bitmap
 import android.util.Log
+import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
@@ -53,7 +54,8 @@ fun createWutbWebView(
     statsStore: UsageStatsStore,
     onProgressChanged: (Int) -> Unit,
     onPageTitleChanged: (String) -> Unit,
-    onRendererGone: () -> Unit
+    onRendererGone: () -> Unit,
+    onFullscreenViewChanged: (View?, WebChromeClient.CustomViewCallback?) -> Unit = { _, _ -> }
 ): WebView {
     val cleanScript = runCatching {
         context.assets.open("youtube_clean.js").bufferedReader().use { it.readText() }
@@ -71,7 +73,7 @@ fun createWutbWebView(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.MATCH_PARENT
         )
-        setBackgroundColor(android.graphics.Color.parseColor("#06080D"))
+        setBackgroundColor(android.graphics.Color.parseColor("#04060A"))
 
         // CookieManager must only be touched on the UI thread (WebView is created on main).
         runCatching {
@@ -107,6 +109,18 @@ fun createWutbWebView(
                 if (!title.isNullOrBlank()) {
                     onPageTitleChanged(title.replace(" - YouTube", ""))
                 }
+            }
+
+            override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+                if (view != null && callback != null) {
+                    onFullscreenViewChanged(view, callback)
+                } else {
+                    super.onShowCustomView(view, callback)
+                }
+            }
+
+            override fun onHideCustomView() {
+                onFullscreenViewChanged(null, null)
             }
         }
 

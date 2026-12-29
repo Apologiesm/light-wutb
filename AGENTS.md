@@ -6,7 +6,7 @@ Instructions for OpenCode (or any AI coding agent) to finish building, publishin
 Ultra-light Android YouTube browser shell combining:
 - `rust-adblock/` — Rust crate wrapping `adblock-rust` (`0.12`) via `jni` (`0.21`), compiled with `cargo-ndk` into `android/app/src/main/jniLibs/{arm64-v8a,armeabi-v7a,x86_64,x86}/liblight_wutb_adblock.so`.
 - `android/` — Kotlin + Jetpack Compose Android app using system `WebView` + `AdBlockBridge` JNI + `youtube_clean.js` + daily foreground screen time, videos watched, Shorts watched, and ads blocked tracker (`UsageStatsStore.kt`).
-- UI direction: **pure `#000000` black, sharp `0dp` corners, zero circles/rounded blobs, hairline borders, cobalt active states, monospace tabular numerals, tactile crisp animations.** Do NOT replace with rounded Material pills or glassmorphism.
+- UI direction: **2026 dark-first obsidian/cobalt — 4-tier tonal obsidian palette (`#04060A` base → `#0A0E16` elevated → `#101724` secondary → `#182233` overlay) separated by luminance shifts + hairline borders, `#2563EB`/`#60A5FA` cobalt accents, thumb-first bottom command dock (Home, Shield stats/blocked count/timer, Reload, PiP) that tucks away in PiP and fullscreen video, sharp `0dp` corners, monospace tabular rolling numerals, physics spring motion (subtle spatial bounce for dock/sheet, zero-bounce effects for colors/opacity), haptic press-sink, cobalt beam loader.** Keep it ultra-light; no glassmorphism blur behind text, no rounded Material blobs, no heavy libraries.
 - `.github/workflows/build-apk.yml` — Automated GitHub Actions build producing per-CPU APKs (`arm64-v8a`, `armeabi-v7a`, `x86_64`, `x86`) and `app-universal-debug.apk`.
 
 ## Your Job (Agent Checklist)
@@ -24,4 +24,5 @@ Ultra-light Android YouTube browser shell combining:
 ## Key Constraints
 - Keep APK tiny and startup fast (no GeckoView, no heavy runtime deps, no bloated libraries).
 - Keep all 4 CPU ABIs (`arm64-v8a`, `armeabi-v7a`, `x86_64`, `x86`) + `isUniversalApk = true`.
-- Preserve `UsageStatsStore` (screen time, videos, Shorts, ads blocked) and the razor-sharp pure black UI.
+- Preserve `UsageStatsStore` (screen time, videos, Shorts, ads blocked), the Rust adblock pipeline, crash recovery, and the razor-sharp obsidian/cobalt UI.
+- Launcher icon pipeline: `python design/prepare_icons.py` reads `design/light-wutb-icon.png` if present, otherwise `design/icon-concept.jpeg`; never edits the source. Regenerates the transparent master, legacy/round mipmaps, adaptive foregrounds, and verifies alpha/halo.
