@@ -54,11 +54,29 @@ object AdBlockBridge {
     val isUsingRustEngine: Boolean
         get() = nativeLoaded && engineReady
 
+    @Synchronized
     fun initialize(context: Context) {
-        if (!nativeLoaded || engineReady) return
+        if (!nativeLoaded) {
+            Log.w(TAG, "Rust library not loaded; using fallback blocker")
+            return
+        }
+        if (engineReady) return
         runCatching {
             val rules = context.assets.open("filters.txt").bufferedReader().use { it.readText() }
-            engineReady = nativeInit(rules)
+            val ready = nativeInit(rules)
+            engineReady = ready
+            Log.i(TAG, "Rust adblock engine ready=$ready (nativeLoaded=$nativeLoaded, rulesChars=${rules.length})")
+            if (ready) {
+                // Exercise the full JNI + Rust path once so init failures are visible in logs.
+                val selfTest = runCatching {
+                    nativeShouldBlock(
+                        "https://doubleclick.net/light-wutb-selftest.js",
+                        "https://m.youtube.com/",
+                        "script"
+                    )
+                }.getOrDefault(false)
+                Log.i(TAG, "Rust adblock self-test block=$selfTest")
+            }
         }.onFailure {
             Log.e(TAG, "Failed to initialize Rust adblock engine", it)
         }

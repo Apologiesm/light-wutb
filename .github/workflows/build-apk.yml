@@ -8,6 +8,7 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -46,8 +47,38 @@ jobs:
         working-directory: android
         run: gradle assembleDebug
 
+      - name: Verify all 4 native .so libraries are packed in the APKs
+        run: bash .github/scripts/verify-apks.sh
+
+      - name: Enable KVM for the Android emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Emulator smoke test (API 35 x86_64)
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -camera-front none
+          script: bash .github/scripts/emulator-smoke-test.sh
+
       - name: Upload Light Wutb APKs (per-CPU + Universal)
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: Light-Wutb-APKs
           path: android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+
+      - name: Upload emulator smoke test artifacts (screenshot + logcat)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Emulator-Smoke-Test
+          path: emulator-artifacts/
+          if-no-files-found: warn
