@@ -26,6 +26,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
+import com.lightwutb.app.data.AppSettings
 import com.lightwutb.app.data.UsageStatsStore
 import com.lightwutb.app.playback.PlaybackActionReceiver
 import com.lightwutb.app.playback.PlaybackCoordinator

@@ -803,7 +803,7 @@ fun LightWutbScreen(
                         MiniPlayerAnchor.Dismissed at miniBarHeightPx * 1.4f
                     }
                     playerAnchorState.updateAnchors(anchors, MiniPlayerAnchor.Minimized)
-                    runCatching { playerAnchorState.snapTo(MiniPlayerAnchor.Minimized) }
+                    runCatching { playerAnchorState.animateTo(MiniPlayerAnchor.Minimized) }
                     miniAnchorsReady = true
                 }
                 LaunchedEffect(playerAnchorState.currentValue, miniAnchorsReady) {
