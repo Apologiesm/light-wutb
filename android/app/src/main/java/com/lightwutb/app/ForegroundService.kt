@@ -1,6 +1,8 @@
 package com.lightwutb.app
 
-import android.app.Service
+import android.app.ForegroundService
+import android.app.Notification
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
@@ -100,7 +102,7 @@ class ForegroundService : Service() {
         notification.contentIntent = pendingIntent
 
         context.startForeground(
-            Service.START_FOREGROUND,
+            ForegroundService.START_FOREGROUND_SERVICE,
             notification
         )
     }
