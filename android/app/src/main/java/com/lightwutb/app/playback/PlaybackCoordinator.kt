@@ -16,6 +16,16 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.Executors
 
+data class VideoPlaybackState(
+    val hasMedia: Boolean = false,
+    val isPlaying: Boolean = false,
+    val title: String = "",
+    val width: Int = 0,
+    val height: Int = 0,
+    val positionSec: Double = 0.0,
+    val isFullscreen: Boolean = false
+)
+
 /**
  * Process-wide bridge between the in-page YouTube <video>/<audio> element (MediaJsBridge), the
  * MediaSessionCompat, the mediaPlayback foreground service, and notification / lock-screen
@@ -36,6 +46,7 @@ object PlaybackCoordinator {
     private var commandOwner: Any? = null
     private var commandHandler: ((String) -> Unit)? = null
     private var permissionRequester: (() -> Unit)? = null
+    private var videoStateListener: ((VideoPlaybackState) -> Unit)? = null
     private var permissionAsked = false
 
     private var hasMedia = false
@@ -44,6 +55,10 @@ object PlaybackCoordinator {
     private var artist = ""
     private var artworkUrl = ""
     private var artworkBitmap: Bitmap? = null
+    private var videoWidth = 0
+    private var videoHeight = 0
+    private var positionSec = 0.0
+    private var isFullscreen = false
     private var serviceStarted = false
     private var suppressedUntilNextPlay = false
     private var mediaSession: MediaSessionCompat? = null
@@ -74,18 +89,42 @@ object PlaybackCoordinator {
         permissionRequester = requester
     }
 
+    /** Bound by MainActivity so PiP params (aspect ratio / auto-enter / actions) stay in sync. */
+    fun bindVideoStateListener(listener: ((VideoPlaybackState) -> Unit)?) {
+        videoStateListener = listener
+        if (listener != null) {
+            listener(currentVideoState())
+        }
+    }
+
     /** Called from MediaJsBridge on the WebView JavaBridge thread. */
     fun onMediaState(
         rawTitle: String?,
         rawArtist: String?,
         rawArtworkUrl: String?,
         playing: Boolean,
-        mediaPresent: Boolean
+        mediaPresent: Boolean,
+        width: Int = 0,
+        height: Int = 0,
+        positionSeconds: Double = 0.0,
+        fullscreen: Boolean = false
     ) {
         val cleanTitle = rawTitle?.replace('\n', ' ')?.trim().orEmpty()
         val cleanArtist = rawArtist?.replace('\n', ' ')?.trim().orEmpty()
         val cleanArtwork = rawArtworkUrl?.trim().orEmpty()
-        mainHandler.post { handleState(cleanTitle, cleanArtist, cleanArtwork, playing, mediaPresent) }
+        mainHandler.post {
+            handleState(
+                cleanTitle,
+                cleanArtist,
+                cleanArtwork,
+                playing,
+                mediaPresent,
+                width.coerceAtLeast(0),
+                height.coerceAtLeast(0),
+                positionSeconds.coerceAtLeast(0.0),
+                fullscreen
+            )
+        }
     }
 
     private fun handleState(
@@ -93,7 +132,11 @@ object PlaybackCoordinator {
         newArtist: String,
         newArtwork: String,
         playing: Boolean,
-        present: Boolean
+        present: Boolean,
+        width: Int,
+        height: Int,
+        positionSeconds: Double,
+        fullscreen: Boolean
     ) {
         val ctx = appContext ?: return
         val titleChanged = newTitle.isNotBlank() && newTitle != title
@@ -101,15 +144,25 @@ object PlaybackCoordinator {
         val artworkChanged = present && newArtwork != artworkUrl
         val wasPlaying = isPlaying
         val wasPresent = hasMedia
+        val oldState = currentVideoState()
 
         if (titleChanged) title = newTitle
         if (artistChanged) artist = newArtist
         hasMedia = present
         isPlaying = present && playing
+        videoWidth = if (present) width else 0
+        videoHeight = if (present) height else 0
+        positionSec = if (present) positionSeconds else 0.0
+        isFullscreen = present && fullscreen
 
         if (isPlaying) {
             suppressedUntilNextPlay = false
             if (!wasPlaying) askForNotificationPermissionOnce()
+        }
+
+        val newState = currentVideoState()
+        if (newState != oldState) {
+            videoStateListener?.invoke(newState)
         }
 
         if (!AppSettings.isBackgroundPlayEnabled(ctx)) {
@@ -189,11 +242,14 @@ object PlaybackCoordinator {
                 PlaybackService.CMD_TOGGLE -> dispatchToWeb("toggle")
                 PlaybackService.CMD_PREVIOUS -> dispatchToWeb("previous")
                 PlaybackService.CMD_NEXT -> dispatchToWeb("next")
+                PlaybackService.CMD_SEEK_BACK -> dispatchToWeb("seekBack")
+                PlaybackService.CMD_SEEK_FORWARD -> dispatchToWeb("seekForward")
                 PlaybackService.CMD_CLOSE -> {
                     suppressedUntilNextPlay = true
                     isPlaying = false
                     dispatchToWeb("pause")
                     stopService(ctx)
+                    videoStateListener?.invoke(currentVideoState())
                 }
             }
         }
@@ -238,6 +294,7 @@ object PlaybackCoordinator {
             suppressedUntilNextPlay = false
             dispatchToWeb("pause")
             appContext?.let { stopService(it) }
+            videoStateListener?.invoke(currentVideoState())
         }
     }
 
@@ -247,6 +304,16 @@ object PlaybackCoordinator {
     internal fun currentArtist(): String = artist.ifBlank { "Light Wutb" }
 
     internal fun isCurrentlyPlaying(): Boolean = isPlaying
+
+    internal fun currentVideoState(): VideoPlaybackState = VideoPlaybackState(
+        hasMedia = hasMedia,
+        isPlaying = isPlaying,
+        title = title,
+        width = videoWidth,
+        height = videoHeight,
+        positionSec = positionSec,
+        isFullscreen = isFullscreen
+    )
 
     internal fun onServiceDestroyed() {
         serviceStarted = false
@@ -267,6 +334,7 @@ object PlaybackCoordinator {
                     override fun onStop() = onCommand(PlaybackService.CMD_CLOSE)
                     override fun onSkipToPrevious() = onCommand(PlaybackService.CMD_PREVIOUS)
                     override fun onSkipToNext() = onCommand(PlaybackService.CMD_NEXT)
+                    override fun onSeekTo(pos: Long) { /* no-op: YouTube web player owns seek */ }
                 })
                 isActive = true
             }

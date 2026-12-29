@@ -291,6 +291,13 @@ fun LightWutbScreen(
         if (downloadableUrl == null) showDownloadSheet = false
     }
 
+    LaunchedEffect(inPipMode, webViewRef) {
+        val view = webViewRef ?: return@LaunchedEffect
+        val js = "window.__lightWutbSetPipMode && window.__lightWutbSetPipMode(${if (inPipMode) "true" else "false"});"
+        runCatching { view.evaluateJavascript(js, null) }
+            .onFailure { Log.w("LightWutbPip", "Failed to toggle PiP CSS mode", it) }
+    }
+
     LaunchedEffect(webViewGeneration) {
         if (webViewGeneration > 0) {
             showStatsPanel = false
@@ -1455,23 +1462,59 @@ private fun DownloadOverlay(
                             overflow = TextOverflow.Ellipsis
                         )
                         Spacer(modifier = Modifier.height(12.dp))
-                        state.media.video?.let { option ->
-                            DownloadChoiceRow(
-                                option = option,
-                                onClick = { onChoose(option, state.media.title) }
+
+                        val videoOptions = state.media.videoOptions
+                        val audioOption = state.media.audioOption
+
+                        if (videoOptions.isNotEmpty()) {
+                            Text(
+                                text = if (state.media.targetKind == DownloadTargetKind.PLAYLIST) "Video" else "Video quality",
+                                color = TextTertiary,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.W500,
+                                letterSpacing = 0.4.sp
                             )
                             Spacer(modifier = Modifier.height(8.dp))
+                            videoOptions.forEachIndexed { index, option ->
+                                DownloadChoiceRow(
+                                    option = option,
+                                    onClick = { onChoose(option, state.media.title) }
+                                )
+                                if (index != videoOptions.lastIndex) {
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                }
+                            }
                         }
-                        state.media.audio?.let { option ->
+
+                        if (audioOption != null) {
+                            if (videoOptions.isNotEmpty()) Spacer(modifier = Modifier.height(14.dp))
+                            Text(
+                                text = "Audio",
+                                color = TextTertiary,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.W500,
+                                letterSpacing = 0.4.sp
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
                             DownloadChoiceRow(
-                                option = option,
-                                onClick = { onChoose(option, state.media.title) }
+                                option = audioOption,
+                                onClick = { onChoose(audioOption, state.media.title) }
                             )
                         }
-                        if (state.media.targetKind == DownloadTargetKind.PLAYLIST) {
-                            Spacer(modifier = Modifier.height(10.dp))
+
+                        if (videoOptions.isEmpty() && audioOption == null) {
                             Text(
-                                text = "Playlist downloads are queued one by one.",
+                                text = "No downloadable streams were found for this page.",
+                                color = TextSecondary,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.W400
+                            )
+                        }
+
+                        if (state.media.targetKind == DownloadTargetKind.PLAYLIST) {
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Text(
+                                text = "Playlist downloads are queued one by one in Downloads/LightWutb.",
                                 color = TextTertiary,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.W400

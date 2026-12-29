@@ -78,9 +78,23 @@ internal class MediaJsBridge {
         artist: String?,
         artworkUrl: String?,
         isPlaying: Boolean,
-        hasMedia: Boolean
+        hasMedia: Boolean,
+        videoWidth: Int,
+        videoHeight: Int,
+        positionSec: Double,
+        isFullscreen: Boolean
     ) {
-        PlaybackCoordinator.onMediaState(title, artist, artworkUrl, isPlaying, hasMedia)
+        PlaybackCoordinator.onMediaState(
+            rawTitle = title,
+            rawArtist = artist,
+            rawArtworkUrl = artworkUrl,
+            playing = isPlaying,
+            mediaPresent = hasMedia,
+            width = videoWidth,
+            height = videoHeight,
+            positionSeconds = positionSec,
+            fullscreen = isFullscreen
+        )
     }
 }
 

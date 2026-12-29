@@ -105,6 +105,8 @@ class PlaybackService : Service() {
         const val CMD_TOGGLE = "com.lightwutb.app.action.TOGGLE"
         const val CMD_PREVIOUS = "com.lightwutb.app.action.PREVIOUS"
         const val CMD_NEXT = "com.lightwutb.app.action.NEXT"
+        const val CMD_SEEK_BACK = "com.lightwutb.app.action.SEEK_BACK"
+        const val CMD_SEEK_FORWARD = "com.lightwutb.app.action.SEEK_FORWARD"
         const val CMD_CLOSE = "com.lightwutb.app.action.CLOSE"
     }
 }

@@ -45,8 +45,8 @@ data class DownloadOption(
 data class ResolvedDownload(
     val title: String,
     val targetKind: DownloadTargetKind,
-    val video: DownloadOption?,
-    val audio: DownloadOption?,
+    val videoOptions: List<DownloadOption> = emptyList(),
+    val audioOption: DownloadOption? = null,
     val playlistItems: Int = 0
 )
 
@@ -129,18 +129,18 @@ object MediaDownloader {
         val safeBase = sanitizeFileName(title).take(50).trim().ifBlank { "Light Wutb video" }
         val durationSeconds = info.duration.coerceAtLeast(0L)
 
-        val videoOption = pickBestVideoOption(info, safeBase, mediaId, durationSeconds)
+        val videoOptions = pickVideoOptions(info, safeBase, mediaId, durationSeconds)
         val audioOption = pickBestAudioOption(info, safeBase, mediaId, durationSeconds)
 
-        if (videoOption == null && audioOption == null) {
+        if (videoOptions.isEmpty() && audioOption == null) {
             throw IllegalStateException("This video has no downloadable streams")
         }
-        Log.i(TAG, "Resolved streams for $mediaId: video=${videoOption?.label ?: "none"} audio=${audioOption?.label ?: "none"}")
+        Log.i(TAG, "Resolved streams for $mediaId: video=${videoOptions.size} audio=${audioOption?.label ?: "none"}")
         return ResolvedDownload(
             title = title,
             targetKind = DownloadTargetKind.SINGLE,
-            video = videoOption,
-            audio = audioOption
+            videoOptions = videoOptions,
+            audioOption = audioOption
         )
     }
 
@@ -158,7 +158,7 @@ object MediaDownloader {
         val audio = DownloadOption(
             kind = DownloadKind.AUDIO,
             label = "Audio album",
-            detail = "$count tracks$suffix Â· saved as M4A when available",
+            detail = "$count tracks$suffix · saved as M4A when available",
             url = url,
             fileName = "$safeBase.m4a",
             mimeType = "audio/mp4",
@@ -167,7 +167,7 @@ object MediaDownloader {
         val video = DownloadOption(
             kind = DownloadKind.VIDEO,
             label = "Video playlist",
-            detail = "$count items$suffix Â· saved as MP4",
+            detail = "$count items$suffix · saved as MP4",
             url = url,
             fileName = "$safeBase.mp4",
             mimeType = "video/mp4",
@@ -177,18 +177,18 @@ object MediaDownloader {
         return ResolvedDownload(
             title = title,
             targetKind = DownloadTargetKind.PLAYLIST,
-            video = video,
-            audio = audio,
+            videoOptions = listOf(video),
+            audioOption = audio,
             playlistItems = count
         )
     }
 
-    private fun pickBestVideoOption(
+    private fun pickVideoOptions(
         info: StreamInfo,
         safeBase: String,
         mediaId: String,
         durationSeconds: Long
-    ): DownloadOption? {
+    ): List<DownloadOption> {
         // Muxed progressive MP4 video already contains audio, so no muxing step is needed.
         val muxedVideos = info.videoStreams
             .filter {
@@ -198,38 +198,59 @@ object MediaDownloader {
                     it.format == MediaFormat.MPEG_4
             }
             .sortedWith(compareByDescending<VideoStream> { it.height }.thenByDescending { it.bitrate })
-        val chosenMuxed = muxedVideos.firstOrNull { it.height in 1..1080 } ?: muxedVideos.firstOrNull()
 
-        // Fallback when no muxed format is offered: best 1080p-or-lower video-only MP4.
-        val videoOnly = info.videoOnlyStreams
-            .filter {
-                it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP &&
-                    !it.content.isNullOrBlank() &&
-                    it.format == MediaFormat.MPEG_4
-            }
-            .sortedWith(compareByDescending<VideoStream> { it.height }.thenByDescending { it.bitrate })
-            .firstOrNull { it.height in 1..1080 }
-
-        val chosenVideo: Pair<VideoStream, Boolean>? = when {
-            chosenMuxed != null -> chosenMuxed to true
-            videoOnly != null -> videoOnly to false
-            else -> null
-        }
-        return chosenVideo?.let { (stream, hasAudio) ->
-            val resolution = stream.resolution.ifBlank { "${stream.height}p" }
+        val seenHeights = linkedSetOf<Int>()
+        val options = mutableListOf<DownloadOption>()
+        for (stream in muxedVideos) {
+            val h = stream.height.coerceAtLeast(0)
+            val key = if (h > 0) h else -options.size
+            if (!seenHeights.add(key)) continue
+            val resolution = stream.resolution.ifBlank { if (h > 0) "${h}p" else "MP4" }
             val size = estimateSize(stream.itagItem?.contentLength ?: 0L, stream.bitrate, durationSeconds)
-            DownloadOption(
+            options += DownloadOption(
                 kind = DownloadKind.VIDEO,
-                label = "Video Â· MP4 $resolution",
+                label = "Video · MP4 $resolution",
                 detail = buildString {
-                    append(if (hasAudio) "With audio" else "Video only")
-                    if (size > 0L) append(" Â· ").append(formatBytes(size))
+                    append("With audio")
+                    if (size > 0L) append(" · ").append(formatBytes(size))
                 },
                 url = stream.content.orEmpty(),
                 fileName = "$safeBase [$mediaId] $resolution.mp4".replace(Regex("\\s+"), " "),
                 mimeType = "video/mp4"
             )
         }
+
+        // Fallback when no muxed format is offered: best 1080p-or-lower video-only MP4.
+        if (options.isEmpty()) {
+            val videoOnly = info.videoOnlyStreams
+                .filter {
+                    it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP &&
+                        !it.content.isNullOrBlank() &&
+                        it.format == MediaFormat.MPEG_4
+                }
+                .sortedWith(compareByDescending<VideoStream> { it.height }.thenByDescending { it.bitrate })
+            val seenVideoOnly = linkedSetOf<Int>()
+            for (stream in videoOnly) {
+                val h = stream.height.coerceAtLeast(0)
+                val key = if (h > 0) h else -options.size
+                if (!seenVideoOnly.add(key)) continue
+                val resolution = stream.resolution.ifBlank { if (h > 0) "${h}p" else "MP4" }
+                val size = estimateSize(stream.itagItem?.contentLength ?: 0L, stream.bitrate, durationSeconds)
+                options += DownloadOption(
+                    kind = DownloadKind.VIDEO,
+                    label = "Video · MP4 $resolution",
+                    detail = buildString {
+                        append("Video only")
+                        if (size > 0L) append(" · ").append(formatBytes(size))
+                    },
+                    url = stream.content.orEmpty(),
+                    fileName = "$safeBase [$mediaId] $resolution video-only.mp4".replace(Regex("\\s+"), " "),
+                    mimeType = "video/mp4"
+                )
+            }
+        }
+
+        return options
     }
 
     private fun pickBestAudioOption(
@@ -253,10 +274,10 @@ object MediaDownloader {
             val size = estimateSize(stream.itagItem?.contentLength ?: 0L, stream.averageBitrate, durationSeconds)
             DownloadOption(
                 kind = DownloadKind.AUDIO,
-                label = "Audio only Â· ${format.name.uppercase(Locale.US)}" + if (kbps > 0) " $kbps kbps" else "",
+                label = "Audio only · ${format.name.uppercase(Locale.US)}" + if (kbps > 0) " $kbps kbps" else "",
                 detail = buildString {
                     append("Audio only")
-                    if (size > 0L) append(" Â· ").append(formatBytes(size))
+                    if (size > 0L) append(" · ").append(formatBytes(size))
                 },
                 url = stream.content.orEmpty(),
                 fileName = "$safeBase [$mediaId].$suffix".replace(Regex("\\s+"), " "),
@@ -273,7 +294,7 @@ object MediaDownloader {
         val subDir = if (option.kind == DownloadKind.AUDIO) "Music" else "Videos"
         val request = DownloadManager.Request(Uri.parse(option.url))
             .setTitle(title.replace('\n', ' ').trim().take(120).ifBlank { option.fileName })
-            .setDescription("Light Wutb Â· " + if (option.kind == DownloadKind.AUDIO) "Audio" else "Video")
+            .setDescription("Light Wutb · " + if (option.kind == DownloadKind.AUDIO) "Audio" else "Video")
             .setMimeType(option.mimeType)
             .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
             .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "LightWutb/$subDir/" + option.fileName)
@@ -307,8 +328,8 @@ object MediaDownloader {
             try {
                 val resolved = resolveSingle(itemUrl)
                 val option = when (kind) {
-                    DownloadKind.AUDIO -> resolved.audio ?: resolved.video
-                    DownloadKind.VIDEO -> resolved.video ?: resolved.audio
+                    DownloadKind.AUDIO -> resolved.audioOption ?: resolved.videoOptions.firstOrNull()
+                    DownloadKind.VIDEO -> resolved.videoOptions.firstOrNull() ?: resolved.audioOption
                 } ?: continue
                 enqueue(context, option, resolved.title)
                 enqueued++
@@ -337,7 +358,7 @@ object MediaDownloader {
             val resolved = resolve(url)
             Log.i(
                 TAG,
-                "Self-test result video=${resolved.video?.label ?: "none"} audio=${resolved.audio?.label ?: "none"}"
+                "Self-test result video=${resolved.videoOptions.firstOrNull()?.label ?: "none"} audio=${resolved.audioOption?.label ?: "none"}"
             )
         } catch (t: Throwable) {
             val message = t.message.orEmpty().replace('\n', ' ').take(180)
