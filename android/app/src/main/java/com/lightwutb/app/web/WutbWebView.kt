@@ -279,6 +279,25 @@ fun createWutbWebView(
                 }
             }
 
+            private fun injectVisibilityShield(view: WebView?, reason: String, url: String?) {
+                val target = url ?: return
+                if (!isYouTubeHomeHost(target)) return
+                if (view == null || visibilityShieldScript.isBlank()) return
+                try {
+                    view.evaluateJavascript(visibilityShieldScript, null)
+                    Log.i(TAG, "Visibility shield injected ($reason): $target")
+                } catch (t: Throwable) {
+                    Log.w(TAG, "Visibility shield injection failed ($reason)", t)
+                }
+            }
+
+            private fun isYouTubeHomeHost(url: String): Boolean {
+                val lower = url.lowercase()
+                return lower.startsWith("https://m.youtube.com") ||
+                    lower.startsWith("https://www.youtube.com") ||
+                    lower.startsWith("https://music.youtube.com")
+            }
+
             override fun shouldInterceptRequest(
                 view: WebView?,
                 request: WebResourceRequest?
@@ -311,7 +330,14 @@ fun createWutbWebView(
                     loadFailedMainFrame = false
                     updateUrl(url)
                 }
+                // Fallback for WebViews where DOCUMENT_START_SCRIPT is unavailable or too late.
+                injectVisibilityShield(view, "onPageStarted", url)
                 Log.i(TAG, "Page started: $url")
+            }
+
+            override fun onPageCommitVisible(view: WebView?, url: String?) {
+                super.onPageCommitVisible(view, url)
+                injectVisibilityShield(view, "onPageCommitVisible", url)
             }
 
             /**

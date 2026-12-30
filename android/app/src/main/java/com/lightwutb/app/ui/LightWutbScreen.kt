@@ -433,6 +433,8 @@ fun LightWutbScreen(
     )
 
     val browseNavInterceptor = remember { object { var intercept: ((String) -> Boolean)? = null } }
+    var lastBrowseNonWatchUrl by remember { mutableStateOf(mode.homeUrl) }
+    var lastRoutedWatchUrl by remember { mutableStateOf("") }
 
     val webView = remember(webViewGeneration) {
         createWutbWebView(
@@ -445,6 +447,14 @@ fun LightWutbScreen(
             onUrlChanged = { url ->
                 currentUrl = url
                 scrollChromeVisible.value = true
+                if (isWatchLikeUrl(url)) {
+                    // SPA navigation to watch/shorts: route to player and keep browse on feed.
+                    if (url != lastRoutedWatchUrl && url != playerCurrentUrl) {
+                        browseNavInterceptor.intercept?.invoke(url)
+                    }
+                } else if (url.isNotBlank()) {
+                    lastBrowseNonWatchUrl = url
+                }
             },
             onFullscreenViewChanged = { view, callback ->
                 fullscreenView = view
@@ -529,6 +539,8 @@ fun LightWutbScreen(
 
     browseNavInterceptor.intercept = intercept@{ url ->
         if (!isWatchLikeUrl(url)) return@intercept false
+        if (url == lastRoutedWatchUrl && hasPlayer) return@intercept true
+        lastRoutedWatchUrl = url
         val existing = playerWebViewRef
         if (existing != null) {
             playerCurrentUrl = url
@@ -542,6 +554,25 @@ fun LightWutbScreen(
             playerExpanded = true
             playerPageTitle = "Now playing"
             playerGeneration += 1
+        }
+        // Keep browse WebView on the feed (SPA navigations would otherwise land on watch page).
+        val browse = webViewRef
+        if (browse != null) {
+            val currentBrowse = currentUrl
+            if (isWatchLikeUrl(currentBrowse)) {
+                val fallback = lastBrowseNonWatchUrl.ifBlank { mode.homeUrl }
+                // Post to avoid fighting the current navigation callback.
+                browse.post {
+                    val now = browse.url.orEmpty()
+                    if (isWatchLikeUrl(now)) {
+                        if (browse.canGoBack()) {
+                            browse.goBack()
+                        } else {
+                            browse.loadUrl(fallback)
+                        }
+                    }
+                }
+            }
         }
         scrollChromeVisible.value = true
         true
@@ -596,6 +627,7 @@ fun LightWutbScreen(
         playerPageTitle = "Now playing"
         playerProgress = 0
         playerWebViewRef = null
+        lastRoutedWatchUrl = ""
         // Trigger remember(playerGeneration) to return null; DisposableEffect destroys old WebView.
         playerGeneration += 1
         // Restore command routing to browse webview (key may not change if browse is still active target).

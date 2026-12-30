@@ -2,66 +2,74 @@
   if (window.__lightWutbVisibilityShield) return;
   window.__lightWutbVisibilityShield = true;
 
-  function hasActiveMedia() {
+  function defineHidden(obj, prop, value) {
     try {
-      var nodes = document.querySelectorAll('video, audio');
-      for (var i = 0; i < nodes.length; i++) {
-        var m = nodes[i];
-        if (!m.paused || (m.currentTime > 0 && !m.ended)) return true;
-      }
+      Object.defineProperty(obj, prop, {
+        configurable: true,
+        get: function () { return value; }
+      });
     } catch (_) {}
-    return false;
   }
 
   try {
-    Object.defineProperty(Document.prototype, 'hidden', {
-      configurable: true,
-      get: function () { return false; }
-    });
-    Object.defineProperty(Document.prototype, 'webkitHidden', {
-      configurable: true,
-      get: function () { return false; }
-    });
-    Object.defineProperty(Document.prototype, 'visibilityState', {
-      configurable: true,
-      get: function () { return 'visible'; }
-    });
-    Object.defineProperty(Document.prototype, 'webkitVisibilityState', {
-      configurable: true,
-      get: function () { return 'visible'; }
-    });
-    var originalHasFocus = Document.prototype.hasFocus;
+    defineHidden(Document.prototype, 'hidden', false);
+    defineHidden(Document.prototype, 'webkitHidden', false);
+    defineHidden(Document.prototype, 'visibilityState', 'visible');
+    defineHidden(Document.prototype, 'webkitVisibilityState', 'visible');
+  } catch (_) {}
+
+  try {
     Document.prototype.hasFocus = function () {
-      try {
-        if (hasActiveMedia()) return true;
-        // During PiP/background transitions the system may hide the window while media plays.
-        // Returning true prevents YouTube from pausing on focus/visibility checks.
-        return true;
-      } catch (_) {
-        try {
-          return !!(originalHasFocus && originalHasFocus.call(document));
-        } catch (_2) {
-          return true;
-        }
-      }
+      return true;
     };
   } catch (_) {}
 
-  function swallow(e) {
+  function swallowVisibilityChange(event) {
     try {
-      e.stopImmediatePropagation();
+      if (!event) return;
+      var type = event.type;
+      if (type === 'visibilitychange' || type === 'webkitvisibilitychange' || type === 'pagehide' || type === 'freeze') {
+        event.stopImmediatePropagation();
+      }
     } catch (_) {}
   }
 
+  var origAdd = null;
   try {
-    var capture = true;
-    window.addEventListener('visibilitychange', swallow, capture);
-    document.addEventListener('visibilitychange', swallow, capture);
-    window.addEventListener('webkitvisibilitychange', swallow, capture);
-    document.addEventListener('webkitvisibilitychange', swallow, capture);
-    window.addEventListener('pagehide', swallow, capture);
-    document.addEventListener('pagehide', swallow, capture);
-    window.addEventListener('freeze', swallow, capture);
-    document.addEventListener('freeze', swallow, capture);
+    origAdd = EventTarget.prototype.addEventListener;
+  } catch (_) {}
+
+  function addCapture(target, type) {
+    try {
+      if (origAdd) origAdd.call(target, type, swallowVisibilityChange, true);
+      else target.addEventListener(type, swallowVisibilityChange, true);
+    } catch (_) {}
+  }
+
+  // Register our capture blockers first (using original addEventListener).
+  try {
+    addCapture(window, 'visibilitychange');
+    addCapture(document, 'visibilitychange');
+    addCapture(window, 'webkitvisibilitychange');
+    addCapture(document, 'webkitvisibilitychange');
+    addCapture(window, 'pagehide');
+    addCapture(document, 'pagehide');
+    addCapture(window, 'freeze');
+    addCapture(document, 'freeze');
+  } catch (_) {}
+
+  // Block future visibilitychange listener registration (defense when this runs late).
+  // Scoped to YouTube pages only (this script is injected only on YouTube origins).
+  try {
+    if (origAdd) {
+      EventTarget.prototype.addEventListener = function (type, listener, options) {
+        try {
+          if (type === 'visibilitychange' || type === 'webkitvisibilitychange' || type === 'pagehide' || type === 'freeze') {
+            return;
+          }
+        } catch (_) {}
+        return origAdd.call(this, type, listener, options);
+      };
+    }
   } catch (_) {}
 })();

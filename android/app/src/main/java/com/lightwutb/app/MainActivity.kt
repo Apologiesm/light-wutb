@@ -162,7 +162,8 @@ class MainActivity : ComponentActivity() {
 
         wasPlayingBeforePip = true
         // API 26-30: no auto-enter PiP. Enter manually when a video is playing.
-        // API 31+: auto-enter is armed via PictureInPictureParams.setAutoEnterEnabled.
+        // API 31+: auto-enter is armed via PictureInPictureParams.setAutoEnterEnabled,
+        // but also attempt manual entry as a defensive fallback for OEM quirks.
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
             maybeEnterPipForLeaveHint()
         } else {
@@ -174,6 +175,13 @@ class MainActivity : ComponentActivity() {
                 "Armed auto-PiP transition (API31+) wasPlayingBeforePip=$wasPlayingBeforePip " +
                     "userPaused=${PlaybackCoordinator.isUserExplicitlyPaused()}"
             )
+            // Defensive fallback: some OEMs ignore auto-enter; manual enter is safe here.
+            // Do not clear grace flags on failure (system auto-enter may already be in flight).
+            val params = buildPipParams(state)
+            if (params != null) {
+                runCatching { enterPictureInPictureMode(params) }
+                    .onFailure { Log.w(PIP_TAG, "Manual PiP fallback on API31+ failed (auto-enter may still proceed)", it) }
+            }
         }
     }
 
