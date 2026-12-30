@@ -24,11 +24,18 @@
     };
   } catch (_) {}
 
-  function swallowVisibilityChange(event) {
+  var blockedTypes = {
+    visibilitychange: true,
+    webkitvisibilitychange: true,
+    pagehide: true,
+    freeze: true,
+    blur: true
+  };
+
+  function swallowEvent(event) {
     try {
       if (!event) return;
-      var type = event.type;
-      if (type === 'visibilitychange' || type === 'webkitvisibilitychange' || type === 'pagehide' || type === 'freeze') {
+      if (blockedTypes[event.type]) {
         event.stopImmediatePropagation();
       }
     } catch (_) {}
@@ -41,8 +48,8 @@
 
   function addCapture(target, type) {
     try {
-      if (origAdd) origAdd.call(target, type, swallowVisibilityChange, true);
-      else target.addEventListener(type, swallowVisibilityChange, true);
+      if (origAdd) origAdd.call(target, type, swallowEvent, true);
+      else target.addEventListener(type, swallowEvent, true);
     } catch (_) {}
   }
 
@@ -56,20 +63,26 @@
     addCapture(document, 'pagehide');
     addCapture(window, 'freeze');
     addCapture(document, 'freeze');
+    addCapture(window, 'blur');
   } catch (_) {}
 
-  // Block future visibilitychange listener registration (defense when this runs late).
+  // Block future listener registration for background-state events.
   // Scoped to YouTube pages only (this script is injected only on YouTube origins).
   try {
     if (origAdd) {
       EventTarget.prototype.addEventListener = function (type, listener, options) {
         try {
-          if (type === 'visibilitychange' || type === 'webkitvisibilitychange' || type === 'pagehide' || type === 'freeze') {
+          if (blockedTypes[type]) {
             return;
           }
         } catch (_) {}
         return origAdd.call(this, type, listener, options);
       };
     }
+  } catch (_) {}
+
+  try {
+    // Some players check these directly.
+    window.onblur = null;
   } catch (_) {}
 })();

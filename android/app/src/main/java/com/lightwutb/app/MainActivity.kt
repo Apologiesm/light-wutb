@@ -73,7 +73,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    @Volatile private var lastPlayingSeenAtMs: Long = 0L
+
     private val videoStateListener: (VideoPlaybackState) -> Unit = { state ->
+        if (state.isPlaying && state.hasMedia) {
+            lastPlayingSeenAtMs = SystemClock.elapsedRealtime()
+        }
         updatePipParams(state)
     }
 
@@ -147,20 +152,36 @@ class MainActivity : ComponentActivity() {
         super.onPause()
     }
 
+    private fun wasRecentlyPlaying(windowMs: Long = 8_000L): Boolean {
+        val last = lastPlayingSeenAtMs
+        return last > 0L && (SystemClock.elapsedRealtime() - last) <= windowMs
+    }
+
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
         val state = PlaybackCoordinator.currentVideoState()
+        val userPaused = PlaybackCoordinator.isUserExplicitlyPaused()
+        val recentlyPlaying = wasRecentlyPlaying()
         Log.i(
             PIP_TAG,
             "onUserLeaveHint() sdk=${Build.VERSION.SDK_INT} isPip=$isInPictureInPictureMode " +
                 "pipEnterRequested=$pipEnterRequested hasMedia=${state.hasMedia} isPlaying=${state.isPlaying} " +
-                "userPaused=${PlaybackCoordinator.isUserExplicitlyPaused()} " +
+                "position=${state.positionSec} userPaused=$userPaused recentlyPlaying=$recentlyPlaying " +
                 "bgPlay=${AppSettings.isBackgroundPlayEnabled(this)}"
         )
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
-        if (!state.hasMedia || !state.isPlaying) return
 
-        wasPlayingBeforePip = true
+        // Enter PiP when media is playing, or when it looks like playback was active but got
+        // paused by a visibility transition (not by the user). Never fight an explicit user pause.
+        val looksLikeActivePlayback =
+            state.hasMedia && (
+                state.isPlaying ||
+                    (!userPaused && state.positionSec > 0.5 && recentlyPlaying) ||
+                    (!userPaused && recentlyPlaying)
+                )
+        if (!looksLikeActivePlayback) return
+
+        wasPlayingBeforePip = !userPaused && (state.isPlaying || recentlyPlaying)
         // API 26-30: no auto-enter PiP. Enter manually when a video is playing.
         // API 31+: auto-enter is armed via PictureInPictureParams.setAutoEnterEnabled,
         // but also attempt manual entry as a defensive fallback for OEM quirks.
@@ -173,7 +194,7 @@ class MainActivity : ComponentActivity() {
             Log.i(
                 PIP_TAG,
                 "Armed auto-PiP transition (API31+) wasPlayingBeforePip=$wasPlayingBeforePip " +
-                    "userPaused=${PlaybackCoordinator.isUserExplicitlyPaused()}"
+                    "userPaused=$userPaused"
             )
             // Defensive fallback: some OEMs ignore auto-enter; manual enter is safe here.
             // Do not clear grace flags on failure (system auto-enter may already be in flight).
@@ -182,6 +203,11 @@ class MainActivity : ComponentActivity() {
                 runCatching { enterPictureInPictureMode(params) }
                     .onFailure { Log.w(PIP_TAG, "Manual PiP fallback on API31+ failed (auto-enter may still proceed)", it) }
             }
+        }
+        // If YouTube paused due to visibility/focus transitions, nudge it back (only when
+        // we believe the user was playing and did not explicitly pause).
+        if (wasPlayingBeforePip) {
+            schedulePipResumeChecks()
         }
     }
 
@@ -228,22 +254,38 @@ class MainActivity : ComponentActivity() {
         Log.i(PIP_TAG, "PiP resume checks cancelled ($count): $reason")
     }
 
+    private fun shouldAttemptPipResume(): Boolean {
+        val state = PlaybackCoordinator.currentVideoState()
+        val autoPipTransitionPending =
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                pipAutoEnterRequestedAtMs > 0L &&
+                (SystemClock.elapsedRealtime() - pipAutoEnterRequestedAtMs) <= AUTO_PIP_TRANSITION_GRACE_MS
+        val inPipOrTransition = inPipMode || pipEnterRequested || autoPipTransitionPending
+        val bgPlay = AppSettings.isBackgroundPlayEnabled(this)
+        return !isFinishing &&
+            !isDestroyed &&
+            wasPlayingBeforePip &&
+            !PlaybackCoordinator.isUserExplicitlyPaused() &&
+            state.hasMedia &&
+            (inPipOrTransition || bgPlay)
+    }
+
     private fun schedulePipResumeChecks() {
         cancelPipResumeChecks("reschedule")
-        val delays = longArrayOf(150L, 450L, 900L)
+        val delays = longArrayOf(150L, 450L, 900L, 1600L)
         delays.forEach { delayMs ->
             val callback = Runnable {
                 val state = PlaybackCoordinator.currentVideoState()
                 val userPaused = PlaybackCoordinator.isUserExplicitlyPaused()
                 Log.i(
                     PIP_TAG,
-                    "PiP resume tick delay=${delayMs}ms inPip=$inPipMode " +
+                    "PiP resume tick delay=${delayMs}ms inPip=$inPipMode pipEnterRequested=$pipEnterRequested " +
                         "wasPlayingBeforePip=$wasPlayingBeforePip userPaused=$userPaused " +
                         "isPlaying=${state.isPlaying} hasMedia=${state.hasMedia} " +
                         "isFinishing=$isFinishing isDestroyed=$isDestroyed"
                 )
-                if (!inPipMode || !wasPlayingBeforePip || userPaused || !state.hasMedia || isFinishing || isDestroyed) {
-                    if (userPaused || state.isPlaying || !inPipMode) {
+                if (!shouldAttemptPipResume()) {
+                    if (userPaused || state.isPlaying || isFinishing || isDestroyed) {
                         cancelPipResumeChecks("condition-met")
                     }
                     return@Runnable
@@ -288,12 +330,20 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         if (isInPictureInPictureMode) return
         val state = PlaybackCoordinator.currentVideoState()
-        if (!state.hasMedia || !state.isPlaying) return
-        wasPlayingBeforePip = true
+        val userPaused = PlaybackCoordinator.isUserExplicitlyPaused()
+        val recentlyPlaying = wasRecentlyPlaying()
+        val looksLikeActivePlayback =
+            state.hasMedia && (
+                state.isPlaying ||
+                    (!userPaused && state.positionSec > 0.5 && recentlyPlaying) ||
+                    (!userPaused && recentlyPlaying)
+                )
+        if (!looksLikeActivePlayback) return
+        wasPlayingBeforePip = !userPaused && (state.isPlaying || recentlyPlaying)
         Log.i(
             PIP_TAG,
             "maybeEnterPipForLeaveHint() entering PiP wasPlayingBeforePip=$wasPlayingBeforePip " +
-                "userPaused=${PlaybackCoordinator.isUserExplicitlyPaused()}"
+                "userPaused=$userPaused pos=${state.positionSec} recentlyPlaying=$recentlyPlaying"
         )
         val params = buildPipParams(state) ?: return
         pipEnterRequested = true
@@ -319,7 +369,10 @@ class MainActivity : ComponentActivity() {
             .setActions(pipActions(state.isPlaying && state.hasMedia))
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            builder.setAutoEnterEnabled(state.hasMedia && state.isPlaying)
+            val userPaused = PlaybackCoordinator.isUserExplicitlyPaused()
+            val recentlyPlaying = wasRecentlyPlaying(6_000L)
+            val autoEnter = state.hasMedia && (state.isPlaying || (!userPaused && recentlyPlaying))
+            builder.setAutoEnterEnabled(autoEnter)
             builder.setSeamlessResizeEnabled(true)
         }
         return builder.build()

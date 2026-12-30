@@ -23,19 +23,36 @@
       };
     } catch (_) {}
     try {
-      const swallowVisibilityChange = (e) => {
-        e.stopImmediatePropagation();
+      const blockedTypes = {
+        visibilitychange: true,
+        webkitvisibilitychange: true,
+        pagehide: true,
+        freeze: true,
+        blur: true
       };
+      const swallowEvent = (e) => {
+        try { if (e && blockedTypes[e.type]) e.stopImmediatePropagation(); } catch (_) {}
+      };
+      const origAdd = EventTarget.prototype.addEventListener;
       // Window capture fires before any document-level listener YouTube registered,
       // so the page never sees a background transition while Light Wutb is hidden.
-      window.addEventListener('visibilitychange', swallowVisibilityChange, true);
-      document.addEventListener('visibilitychange', swallowVisibilityChange, true);
-      window.addEventListener('webkitvisibilitychange', swallowVisibilityChange, true);
-      document.addEventListener('webkitvisibilitychange', swallowVisibilityChange, true);
-      window.addEventListener('pagehide', swallowVisibilityChange, true);
-      document.addEventListener('pagehide', swallowVisibilityChange, true);
-      window.addEventListener('freeze', swallowVisibilityChange, true);
-      document.addEventListener('freeze', swallowVisibilityChange, true);
+      window.addEventListener('visibilitychange', swallowEvent, true);
+      document.addEventListener('visibilitychange', swallowEvent, true);
+      window.addEventListener('webkitvisibilitychange', swallowEvent, true);
+      document.addEventListener('webkitvisibilitychange', swallowEvent, true);
+      window.addEventListener('pagehide', swallowEvent, true);
+      document.addEventListener('pagehide', swallowEvent, true);
+      window.addEventListener('freeze', swallowEvent, true);
+      document.addEventListener('freeze', swallowEvent, true);
+      window.addEventListener('blur', swallowEvent, true);
+      if (origAdd && !window.__lightWutbVisibilityShield) {
+        window.__lightWutbVisibilityShield = true;
+        EventTarget.prototype.addEventListener = function (type, listener, options) {
+          try { if (blockedTypes[type]) return; } catch (_) {}
+          return origAdd.call(this, type, listener, options);
+        };
+      }
+      window.onblur = null;
     } catch (_) {}
 
     // Hide common mobile YouTube ad slots and promo banners cleanly
