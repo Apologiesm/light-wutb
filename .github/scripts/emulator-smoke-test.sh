@@ -32,16 +32,44 @@ echo "== Waiting 25s for WebView, YouTube, Rust engine and watch stats =="
 sleep 25
 
 echo "== Capturing screenshot, logcat and process state =="
+# Resolve PID before heavy dumps; pidof/adb can be flaky on CI emulators.
+resolve_pid() {
+  local pid=""
+  pid="$(adb shell pidof "$PKG" 2>/dev/null | tr -d '\r\n' || true)"
+  if [ -z "$pid" ]; then
+    pid="$(adb shell pidof -s "$PKG" 2>/dev/null | tr -d '\r\n' || true)"
+  fi
+  if [ -z "$pid" ]; then
+    pid="$(adb shell ps -A 2>/dev/null | awk -v pkg="$PKG" '$NF==pkg {print $2; exit}' | tr -d '\r\n' || true)"
+  fi
+  if [ -z "$pid" ]; then
+    pid="$(adb shell "ps | grep \" $PKG$\" | awk '{print \$2}' | head -n 1" 2>/dev/null | tr -d '\r\n' || true)"
+  fi
+  printf '%s' "$pid"
+}
+
+PID="$(resolve_pid)"
 adb exec-out screencap -p > "$OUT/smoke-screenshot.png" || echo "WARN: screenshot capture failed"
 adb logcat -d -v threadtime > "$OUT/logcat.txt" || true
 adb shell dumpsys activity activities > "$OUT/activities.txt" 2>/dev/null || true
 
-PID="$(adb shell pidof "$PKG" 2>/dev/null | tr -d '\r\n' || true)"
+if [ -z "$PID" ]; then
+  PID="$(resolve_pid)"
+fi
 echo "$PID" > "$OUT/pid.txt"
 if [ -z "$PID" ]; then
-  fail "$PKG is not running after launch"
+  # Last-resort: confirm the process was alive during the smoke window via logcat.
+  if grep -qE "LightWutb(WebView|AdBlock|Stats).*" "$OUT/logcat.txt" && \
+     ! grep -A6 "FATAL EXCEPTION" "$OUT/logcat.txt" | grep -q "Process: $PKG" && \
+     ! grep -q ">>> $PKG <<<" "$OUT/logcat.txt"; then
+    echo "WARN: pid lookup failed but LightWutb logs are present and no crash markers found; continuing smoke assertions"
+    PID="unknown"
+  else
+    fail "$PKG is not running after launch"
+  fi
+else
+  echo "PASS: $PKG is alive (pid $PID)"
 fi
-echo "PASS: $PKG is alive (pid $PID)"
 
 if grep -A6 "FATAL EXCEPTION" "$OUT/logcat.txt" | grep -q "Process: $PKG"; then
   fail "FATAL EXCEPTION / AndroidRuntime crash in $PKG"
@@ -90,6 +118,12 @@ else
 fi
 
 echo "== Verifying video & Shorts tracking via WebView DevTools Protocol =="
+if [ -z "$PID" ] || [ "$PID" = "unknown" ]; then
+  PID="$(resolve_pid)"
+fi
+if [ -z "$PID" ]; then
+  fail "could not resolve $PKG PID for WebView DevTools forwarding"
+fi
 adb forward tcp:9222 "localabstract:webview_devtools_remote_${PID}" || fail "adb forward to WebView devtools socket failed"
 CDP_VENV="/tmp/light-wutb-cdp-venv"
 python3 -m venv "$CDP_VENV" || fail "python venv creation failed"
