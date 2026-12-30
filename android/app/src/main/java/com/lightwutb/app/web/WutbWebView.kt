@@ -113,7 +113,8 @@ fun createWutbWebView(
     onFullscreenViewChanged: (View?, WebChromeClient.CustomViewCallback?) -> Unit = { _, _ -> },
     onMicrophonePermissionRequest: (PermissionRequest) -> Unit = { it.deny() },
     onScroll: (scrollY: Int, oldScrollY: Int) -> Unit = { _, _ -> },
-    onInterceptNavigation: ((String) -> Boolean) = { false }
+    onInterceptNavigation: ((String) -> Boolean) = { false },
+    onApplyPlaybackGuards: (WebView) -> Unit = {}
 ): WebView {
     val cleanScript = runCatching {
         context.assets.open("youtube_clean.js").bufferedReader().use { it.readText() }
@@ -282,13 +283,17 @@ fun createWutbWebView(
             private fun injectVisibilityShield(view: WebView?, reason: String, url: String?) {
                 val target = url ?: return
                 if (!isYouTubeHomeHost(target)) return
-                if (view == null || visibilityShieldScript.isBlank()) return
-                try {
-                    view.evaluateJavascript(visibilityShieldScript, null)
-                    Log.i(TAG, "Visibility shield injected ($reason): $target")
-                } catch (t: Throwable) {
-                    Log.w(TAG, "Visibility shield injection failed ($reason)", t)
+                if (view == null) return
+                if (visibilityShieldScript.isNotBlank()) {
+                    try {
+                        view.evaluateJavascript(visibilityShieldScript, null)
+                        Log.i(TAG, "Visibility shield injected ($reason): $target")
+                    } catch (t: Throwable) {
+                        Log.w(TAG, "Visibility shield injection failed ($reason)", t)
+                    }
                 }
+                runCatching { onApplyPlaybackGuards(view) }
+                    .onFailure { Log.w(TAG, "Playback guard apply failed ($reason)", it) }
             }
 
             private fun isYouTubeHomeHost(url: String): Boolean {
@@ -380,6 +385,11 @@ fun createWutbWebView(
                 Log.i(TAG, "Page finished: $url")
                 // Inject only once the document exists (onPageFinished), wrapped in try/catch.
                 injectCleanScript(view)
+                val finishedUrl = url
+                if (view != null && !finishedUrl.isNullOrBlank() && isYouTubeHomeHost(finishedUrl)) {
+                    runCatching { onApplyPlaybackGuards(view) }
+                        .onFailure { Log.w(TAG, "Playback guard apply failed (onPageFinished)", it) }
+                }
             }
 
             override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {

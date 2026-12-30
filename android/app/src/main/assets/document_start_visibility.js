@@ -86,7 +86,7 @@
     window.onblur = null;
   } catch (_) {}
 
-  // Block page-initiated pauses while in PiP mode (html.light-wutb-pip is set by Kotlin).
+  // Block page-initiated pauses while in PiP/miniplayer mode (classes set by Kotlin).
   try {
     if (!window.__lightWutbPauseGuardInstalled) {
       window.__lightWutbPauseGuardInstalled = true;
@@ -95,8 +95,9 @@
       HTMLMediaElement.prototype.pause = function () {
         try {
           var root = document.documentElement;
-          var inPip = !!(root && root.classList && root.classList.contains('light-wutb-pip'));
-          if (inPip && !window.__lightWutbAllowPause) {
+          var guardActive = !!(root && root.classList &&
+            (root.classList.contains('light-wutb-pip') || root.classList.contains('light-wutb-miniplayer')));
+          if (guardActive && !window.__lightWutbAllowPause) {
             return;
           }
         } catch (_) {}

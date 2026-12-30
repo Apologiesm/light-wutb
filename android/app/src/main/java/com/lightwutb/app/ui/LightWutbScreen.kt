@@ -149,6 +149,12 @@ private fun isWatchLikeUrl(url: String): Boolean {
         (lower.startsWith("https://music.youtube.com") && (lower.contains("v=") || lower.contains("watch")))
 }
 
+private fun applyPlaybackGuards(webView: WebView, pip: Boolean, miniplayer: Boolean) {
+    val js = """(function(){function apply(){try{var root=document.documentElement;if(!root)return false;var p=${if (pip) "true" else "false"};var m=${if (miniplayer) "true" else "false"};if(p)root.classList.add('light-wutb-pip');else root.classList.remove('light-wutb-pip');if(m)root.classList.add('light-wutb-miniplayer');else root.classList.remove('light-wutb-miniplayer');if(typeof window.__lightWutbSetPipMode==='function'){try{window.__lightWutbSetPipMode(p);}catch(_){}}return true;}catch(_){return false;}}if(!apply()){setTimeout(apply,60);setTimeout(apply,250);}})();"""
+    runCatching { webView.evaluateJavascript(js, null) }
+        .onFailure { Log.w("LightWutbPip", "Failed to apply playback guards pip=$pip mini=$miniplayer", it) }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun LightWutbScreen(
@@ -199,6 +205,10 @@ fun LightWutbScreen(
 
     val hasPlayer = playerVisible && playerWebViewRef != null
     val isPlayerExpanded = hasPlayer && playerExpanded
+    val latestPipMode = remember { mutableStateOf(false) }
+    latestPipMode.value = inPipMode
+    val latestMiniGuard = remember { mutableStateOf(false) }
+    latestMiniGuard.value = hasPlayer && !playerExpanded && !inPipMode
     val isFullscreenVideo = fullscreenView != null || playerFullscreenView != null
     val scrollChromeVisible = remember { mutableStateOf(true) }
     val dockVisible = !inPipMode && !isFullscreenVideo && !isPlayerExpanded && (scrollChromeVisible.value || showStatsPanel || showDownloadSheet)
@@ -364,11 +374,15 @@ fun LightWutbScreen(
         if (downloadableUrl == null) showDownloadSheet = false
     }
 
-    LaunchedEffect(inPipMode, webViewRef, playerWebViewRef) {
-        val js = "window.__lightWutbSetPipMode && window.__lightWutbSetPipMode(${if (inPipMode) "true" else "false"});"
-        listOfNotNull(webViewRef, playerWebViewRef).distinct().forEach { view ->
-            runCatching { view.evaluateJavascript(js, null) }
-                .onFailure { Log.w("LightWutbPip", "Failed to toggle PiP CSS mode", it) }
+    LaunchedEffect(inPipMode, hasPlayer, playerExpanded, webViewRef, playerWebViewRef) {
+        val browse = webViewRef
+        val player = playerWebViewRef
+        val miniGuard = hasPlayer && !playerExpanded && !inPipMode
+        if (browse != null) {
+            applyPlaybackGuards(browse, pip = inPipMode, miniplayer = false)
+        }
+        if (player != null) {
+            applyPlaybackGuards(player, pip = inPipMode, miniplayer = miniGuard)
         }
     }
 
@@ -377,6 +391,29 @@ fun LightWutbScreen(
             playerExpanded = true
             scrollChromeVisible.value = true
         }
+    }
+
+    var wasInPip by remember { mutableStateOf(false) }
+    LaunchedEffect(inPipMode, playerWebViewRef, webViewRef) {
+        if (wasInPip && !inPipMode) {
+            // Returning from system PiP: force a layout/resize nudge so the YouTube player
+            // does not stay stuck in the small PiP viewport.
+            listOfNotNull(playerWebViewRef, webViewRef).distinct().forEach { wv ->
+                wv.post {
+                    runCatching { wv.requestLayout(); wv.invalidate() }
+                    runCatching { wv.evaluateJavascript("try{window.__lightWutbSetPipMode&&window.__lightWutbSetPipMode(false);window.dispatchEvent(new Event('resize'));}catch(_){}", null) }
+                }
+                wv.postDelayed({
+                    runCatching { wv.requestLayout(); wv.invalidate() }
+                    runCatching { wv.evaluateJavascript("try{window.dispatchEvent(new Event('resize'));}catch(_){}", null) }
+                }, 150L)
+                wv.postDelayed({
+                    runCatching { wv.requestLayout(); wv.invalidate() }
+                    runCatching { wv.evaluateJavascript("try{window.dispatchEvent(new Event('resize'));}catch(_){}", null) }
+                }, 600L)
+            }
+        }
+        wasInPip = inPipMode
     }
 
     LaunchedEffect(webViewGeneration) {
@@ -508,7 +545,8 @@ fun LightWutbScreen(
                     scrollChromeVisible.value = next
                 }
             },
-            onInterceptNavigation = { url -> browseNavInterceptor.intercept?.invoke(url, true) == true }
+            onInterceptNavigation = { url -> browseNavInterceptor.intercept?.invoke(url, true) == true },
+            onApplyPlaybackGuards = { wv -> applyPlaybackGuards(wv, pip = latestPipMode.value, miniplayer = false) }
         ).also { webViewRef = it }
     }
 
@@ -545,7 +583,8 @@ fun LightWutbScreen(
                     }
                 }
             },
-            onScroll = { _, _ -> }
+            onScroll = { _, _ -> },
+            onApplyPlaybackGuards = { wv -> applyPlaybackGuards(wv, pip = latestPipMode.value, miniplayer = latestMiniGuard.value) }
         ).also { playerWebViewRef = it }
     }
 
@@ -684,6 +723,8 @@ fun LightWutbScreen(
         if (!hasPlayer) return
         playerExpanded = false
         scrollChromeVisible.value = true
+        // Apply pause guard before reparenting the WebView into the mini surface.
+        playerWebViewRef?.let { applyPlaybackGuards(it, pip = inPipMode, miniplayer = true) }
         // Keep feed visible behind the miniplayer.
         val browse = webViewRef
         if (browse != null) {
@@ -699,6 +740,7 @@ fun LightWutbScreen(
         if (!hasPlayer) return
         playerExpanded = true
         scrollChromeVisible.value = true
+        playerWebViewRef?.let { applyPlaybackGuards(it, pip = inPipMode, miniplayer = false) }
     }
 
     val shouldHandleBack = !inPipMode && (

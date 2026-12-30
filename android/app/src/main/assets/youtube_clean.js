@@ -55,9 +55,9 @@
       window.onblur = null;
     } catch (_) {}
 
-    // ---- PiP/background: block page-initiated pauses while in PiP mode ----
-    // The Kotlin side toggles html.light-wutb-pip via __lightWutbSetPipMode().
-    // In PiP we only allow pauses coming from our own command handler.
+    // ---- PiP/background: block page-initiated pauses while in PiP/miniplayer mode ----
+    // Kotlin toggles html.light-wutb-pip / html.light-wutb-miniplayer.
+    // In these modes only our own command handler is allowed to pause.
     try {
       if (!window.__lightWutbPauseGuardInstalled) {
         window.__lightWutbPauseGuardInstalled = true;
@@ -66,8 +66,9 @@
         HTMLMediaElement.prototype.pause = function () {
           try {
             const root = document.documentElement;
-            const inPip = !!(root && root.classList && root.classList.contains('light-wutb-pip'));
-            if (inPip && !window.__lightWutbAllowPause) {
+            const guardActive = !!(root && root.classList &&
+              (root.classList.contains('light-wutb-pip') || root.classList.contains('light-wutb-miniplayer')));
+            if (guardActive && !window.__lightWutbAllowPause) {
               return;
             }
           } catch (_) {}
@@ -348,28 +349,42 @@
 
     // Called from Android when entering/leaving PiP to make the video fill the viewport.
     window.__lightWutbSetPipMode = function (enabled) {
+      var wasPip = false;
       try {
         const rootEl = document.documentElement;
-        if (!rootEl) return;
-        if (enabled) rootEl.classList.add('light-wutb-pip');
-        else rootEl.classList.remove('light-wutb-pip');
+        if (rootEl) {
+          wasPip = rootEl.classList.contains('light-wutb-pip');
+          if (enabled) rootEl.classList.add('light-wutb-pip');
+          else rootEl.classList.remove('light-wutb-pip');
+        }
       } catch (_) {}
       try {
+        const vids = Array.from(document.querySelectorAll('video'));
         const v = primaryVideo();
-        if (v) {
-          // Nudge layout in case YouTube uses inline styles.
-          if (enabled) {
-            v.dataset.lwPipObjectFit = v.style.objectFit || '';
-            v.style.objectFit = 'contain';
-          } else {
-            const prev = v.dataset.lwPipObjectFit;
-            if (prev !== undefined) {
-              v.style.objectFit = prev;
-              delete v.dataset.lwPipObjectFit;
+        if (v && vids.indexOf(v) === -1) vids.push(v);
+        vids.forEach((video) => {
+          try {
+            if (enabled) {
+              if (video.dataset.lwPipObjectFit === undefined) video.dataset.lwPipObjectFit = video.style.objectFit || '';
+              video.style.objectFit = 'contain';
             } else {
-              v.style.removeProperty('object-fit');
+              const prev = video.dataset.lwPipObjectFit;
+              if (prev !== undefined) {
+                video.style.objectFit = prev;
+                delete video.dataset.lwPipObjectFit;
+              } else {
+                video.style.removeProperty('object-fit');
+              }
             }
-          }
+          } catch (_) {}
+        });
+      } catch (_) {}
+      try {
+        // Returning from PiP: nudge YouTube layout so the player reflows to the full window.
+        if (!enabled && wasPip) {
+          window.dispatchEvent(new Event('resize'));
+          setTimeout(function () { try { window.dispatchEvent(new Event('resize')); } catch (_) {} }, 120);
+          setTimeout(function () { try { window.dispatchEvent(new Event('resize')); } catch (_) {} }, 500);
         }
       } catch (_) {}
     };
