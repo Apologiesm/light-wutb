@@ -75,6 +75,7 @@ class MainActivity : ComponentActivity() {
 
     @Volatile private var lastPlayingSeenAtMs: Long = 0L
     @Volatile private var lastPipResumeScheduleAtMs: Long = 0L
+    @Volatile private var pipExitAtMs: Long = 0L
 
     private val videoStateListener: (VideoPlaybackState) -> Unit = { state ->
         if (state.isPlaying && state.hasMedia) {
@@ -275,7 +276,9 @@ class MainActivity : ComponentActivity() {
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
                 pipAutoEnterRequestedAtMs > 0L &&
                 (SystemClock.elapsedRealtime() - pipAutoEnterRequestedAtMs) <= AUTO_PIP_TRANSITION_GRACE_MS
-        val inPipOrTransition = inPipMode || pipEnterRequested || autoPipTransitionPending
+        val justLeftPip = pipExitAtMs > 0L &&
+            (SystemClock.elapsedRealtime() - pipExitAtMs) <= AUTO_PIP_TRANSITION_GRACE_MS
+        val inPipOrTransition = inPipMode || pipEnterRequested || autoPipTransitionPending || justLeftPip
         val bgPlay = AppSettings.isBackgroundPlayEnabled(this)
         return !isFinishing &&
             !isDestroyed &&
@@ -460,18 +463,37 @@ class MainActivity : ComponentActivity() {
         )
 
         if (isInPictureInPictureMode) {
+            pipExitAtMs = 0L
             if (wasPlayingBeforePip && !PlaybackCoordinator.isUserExplicitlyPaused()) {
                 schedulePipResumeChecks()
             } else {
                 cancelPipResumeChecks("enter-pip-no-resume-needed")
             }
         } else {
+            val shouldResume = wasPlayingBeforePip && !PlaybackCoordinator.isUserExplicitlyPaused()
+            pipExitAtMs = SystemClock.elapsedRealtime()
             cancelPipResumeChecks("left-pip")
-            wasPlayingBeforePip = false
+            if (shouldResume) {
+                // Returning from PiP can leave playback paused on some WebView/YouTube builds.
+                schedulePipResumeChecks()
+                val clearFlags = Runnable {
+                    wasPlayingBeforePip = false
+                    pipExitAtMs = 0L
+                }
+                pipResumeCallbacks.add(clearFlags)
+                pipResumeHandler.postDelayed(clearFlags, 1800L)
+            } else {
+                wasPlayingBeforePip = false
+                pipExitAtMs = 0L
+            }
         }
     }
 
     override fun onDestroy() {
+        cancelPipResumeChecks("destroy")
+        pipResumeHandler.removeCallbacksAndMessages(null)
+        wasPlayingBeforePip = false
+        pipExitAtMs = 0L
         PlaybackCoordinator.bindPermissionRequester(null)
         PlaybackCoordinator.bindVideoStateListener(null)
         // Finishing for good (Back / removed task): stop audio and tear the notification down.

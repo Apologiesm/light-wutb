@@ -158,7 +158,7 @@ object MediaDownloader {
         val audio = DownloadOption(
             kind = DownloadKind.AUDIO,
             label = "Audio album",
-            detail = "$count tracks$suffix · saved as M4A when available",
+            detail = "$count tracks$suffix Â· saved as M4A when available",
             url = url,
             fileName = "$safeBase.m4a",
             mimeType = "audio/mp4",
@@ -167,7 +167,7 @@ object MediaDownloader {
         val video = DownloadOption(
             kind = DownloadKind.VIDEO,
             label = "Video playlist",
-            detail = "$count items$suffix · saved as MP4",
+            detail = "$count items$suffix Â· saved as MP4",
             url = url,
             fileName = "$safeBase.mp4",
             mimeType = "video/mp4",
@@ -209,10 +209,10 @@ object MediaDownloader {
             val size = estimateSize(stream.itagItem?.contentLength ?: 0L, stream.bitrate, durationSeconds)
             options += DownloadOption(
                 kind = DownloadKind.VIDEO,
-                label = "Video · MP4 $resolution",
+                label = "Video Â· MP4 $resolution",
                 detail = buildString {
                     append("With audio")
-                    if (size > 0L) append(" · ").append(formatBytes(size))
+                    if (size > 0L) append(" Â· ").append(formatBytes(size))
                 },
                 url = stream.content.orEmpty(),
                 fileName = "$safeBase [$mediaId] $resolution.mp4".replace(Regex("\\s+"), " "),
@@ -238,10 +238,10 @@ object MediaDownloader {
                 val size = estimateSize(stream.itagItem?.contentLength ?: 0L, stream.bitrate, durationSeconds)
                 options += DownloadOption(
                     kind = DownloadKind.VIDEO,
-                    label = "Video · MP4 $resolution",
+                    label = "Video Â· MP4 $resolution",
                     detail = buildString {
                         append("Video only")
-                        if (size > 0L) append(" · ").append(formatBytes(size))
+                        if (size > 0L) append(" Â· ").append(formatBytes(size))
                     },
                     url = stream.content.orEmpty(),
                     fileName = "$safeBase [$mediaId] $resolution video-only.mp4".replace(Regex("\\s+"), " "),
@@ -274,10 +274,10 @@ object MediaDownloader {
             val size = estimateSize(stream.itagItem?.contentLength ?: 0L, stream.averageBitrate, durationSeconds)
             DownloadOption(
                 kind = DownloadKind.AUDIO,
-                label = "Audio only · ${format.name.uppercase(Locale.US)}" + if (kbps > 0) " $kbps kbps" else "",
+                label = "Audio only Â· ${format.name.uppercase(Locale.US)}" + if (kbps > 0) " $kbps kbps" else "",
                 detail = buildString {
                     append("Audio only")
-                    if (size > 0L) append(" · ").append(formatBytes(size))
+                    if (size > 0L) append(" Â· ").append(formatBytes(size))
                 },
                 url = stream.content.orEmpty(),
                 fileName = "$safeBase [$mediaId].$suffix".replace(Regex("\\s+"), " "),
@@ -294,7 +294,7 @@ object MediaDownloader {
         val subDir = if (option.kind == DownloadKind.AUDIO) "Music" else "Videos"
         val request = DownloadManager.Request(Uri.parse(option.url))
             .setTitle(title.replace('\n', ' ').trim().take(120).ifBlank { option.fileName })
-            .setDescription("Light Wutb · " + if (option.kind == DownloadKind.AUDIO) "Audio" else "Video")
+            .setDescription("Light Wutb Â· " + if (option.kind == DownloadKind.AUDIO) "Audio" else "Video")
             .setMimeType(option.mimeType)
             .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
             .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "LightWutb/$subDir/" + option.fileName)

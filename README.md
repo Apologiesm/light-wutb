@@ -1,34 +1,39 @@
-# Light Wutb
+# Light Wutb (Meizu Lucky 08 / Android)
 
-Ultra-light Android YouTube browser shell powered by **Kotlin + Jetpack Compose**, Android's built-in **WebView** (0 MB engine overhead), and Brave's **`adblock-rust`** compiled to a tiny native `.so` library via JNI.
+Light Wutb is an ultra-light YouTube and YouTube Music client for Android (Kotlin + Jetpack Compose, system WebView). It uses a native Rust `adblock-rust` engine (JNI) to block ads/trackers at the network layer, a small JS layer for YouTube-specific cleanup, and a matte obsidian UI designed to stay out of the way.
 
-## Supported Processors (ABIs)
-The build outputs both ultra-light per-chip APKs and one universal APK:
-- **`arm64-v8a`** — Best & smallest for modern 64-bit ARM phones (e.g., **Meizu Lucky 08 / Snapdragon 7s Gen 2**, newer Snapdragon, Dimensity, Exynos, Tensor).
-- **`armeabi-v7a`** — Older 32-bit ARM phones.
-- **`x86_64` / `x86`** — Intel/AMD emulators, tablets, and Chromebooks.
-- **`universal`** — Single APK that works on any Android device above.
+## Release builds (4 APKs)
+The GitHub Actions workflow builds signed release APKs (split by ABI + universal):
 
-## Features Included
-- **Rust `adblock-rust` Native Engine** (`rust-adblock/`) compiled for all 4 ABIs with `opt-level = "z"`, LTO, and symbol stripping.
-- **YouTube Cleanup & Ad-Skip Script** (`youtube_clean.js`) for hiding mobile ad slots and skipping in-stream ads.
-- **Daily Screen Time & Watch Tracker** (`UsageStatsStore.kt`) — locally tracks foreground screen time, unique videos watched (`/watch?v=...`), Shorts/Reels watched (`/shorts/...`), and ads blocked per day. Tap the shield/timer cluster in the bottom command dock to open the animated stats sheet (with a Reset button).
-- **2026 Obsidian/Cobalt UI + Motion** — four-tier tonal obsidian palette (`#04060A` OLED base to elevated surfaces), sharp `0dp` corners, hairline borders, `#2563EB`/`#60A5FA` cobalt accents, and a thumb-first bottom command dock (Home, Shield stats with live blocked count + timer, Download, Reload, PiP) that tucks away in PiP and fullscreen video. Spring-physics dock/sheet transitions, haptic press-sink controls, rolling monospace tabular counters, animated cobalt beam loader, and native fullscreen/PiP video hosting.
-- **True Fullscreen Video** — `WebChromeClient.onShowCustomView` / `onHideCustomView` host the player in a full-screen overlay, hide the system bars (`WindowInsetsControllerCompat`), rotate to sensor-landscape, tuck the dock away, and restore everything on exit or Back.
-- **Native Auto Picture-in-Picture (PiP)** — `MainActivity` syncs `PictureInPictureParams` from live JS media state (`isPlaying`, video size/aspect, title/fullscreen). Android 12+ (API 31+) enables auto-enter PiP for active playback with seamless resize and a clamped aspect ratio (`1:2.39..2.39:1`, supporting 16:9 videos and 9:16 Shorts). Android 8–11 falls back to `enterPictureInPictureMode(...)` on user leave only when media is playing. PiP includes RemoteAction controls (Play/Pause and ±10s seek) routed back to the WebView media element; app chrome hides in PiP and the active video is forced to fill the PiP viewport.
-- **Background Playback + Lock-Screen Controls** — a lightweight `mediaPlayback` foreground service publishes a `MediaSessionCompat` notification (Play/Pause/Prev/Next/Close) and `youtube_clean.js` keeps YouTube from pausing itself when the page is hidden, so audio keeps playing with the screen off and from the lock screen / Bluetooth controls. Toggle **BACKGROUND PLAY** in the stats sheet (on by default); notification permission is requested lazily the first time playback starts.
-- **Built-in Download (Video & Audio)** — the **DOWNLOAD** dock action lights up on `/watch?v=`, `/shorts/`, and `/playlist?list=` pages and opens a sharp obsidian sheet with MP4 video quality options and an Audio-only (M4A, when available) option. For playlists/albums it can queue all tracks/items. Streams are resolved on-device with [NewPipeExtractor](https://github.com/TeamNewPipe/NewPipeExtractor) (`v0.26.5`) and handed to Android's `DownloadManager`, which writes files to `Downloads/LightWutb/Videos/` and `Downloads/LightWutb/Music/` and shows progress/completion in the notification shade. No download is proxied through the app process.
-  - **License note:** NewPipeExtractor is licensed under GPLv3; it is bundled as an unmodified Maven dependency from JitPack.
+- **`arm64-v8a`** - modern 64-bit ARM devices (recommended for most phones, including Meizu Lucky 08).
+- **`armeabi-v7a`** - older 32-bit ARM devices.
+- **`x86_64`** - Android emulators / x86_64 devices.
+- **`x86`** - older x86 emulators/devices.
+- **`universal`** - single APK that works on supported Android devices (larger).
 
-- **Generated Launcher Icon** — transparent obsidian prism + cobalt beam icon (`design/light-wutb-icon-transparent.png`) produced by `design/prepare_icons.py` using border-connected flood-fill background removal with alpha feathering and color bleed (zero black halo), plus adaptive foreground/background/monochrome layers, themed icon silhouette, and legacy mipmaps from `mdpi` to `xxxhdpi`.
-- **Automated GitHub Actions APK Builder** (`.github/workflows/build-apk.yml`) — push to GitHub and download the signed release APKs straight from the **Actions** tab.
+## What it does
+- **Native ad/tracker blocking** - Rust `adblock-rust` engine (`rust-adblock/`, JNI) compiled for `arm64-v8a`, `armeabi-v7a`, `x86_64`, and `x86` with release-size settings (`opt-level=z`, LTO, stripping, panic=abort). The WebView request interceptor blocks ad/tracker requests before they load.
+- **YouTube cleanup** - `youtube_clean.js` hides common mobile ad slots, skips ad playback states when possible, and bridges media state to native playback controls.
+- **Browse + player miniplayer** - dual-WebView setup (browse feed + dedicated player WebView) so the feed can stay alive while a video plays. Back minimizes to a draggable miniplayer bar (drag down to dock, drag up/tap to expand, swipe away to dismiss) instead of killing playback.
+- **Picture-in-Picture** - native PiP with `PictureInPictureParams` updated from live media state. Android 12+ (API 31+) enables auto-enter PiP for active playback; Android 8-11 uses `enterPictureInPictureMode(...)` on user leave when media is playing. PiP includes Play/Pause and seek actions routed to the active media element.
+- **Background playback + lock-screen controls** - `mediaPlayback` foreground service + `MediaSessionCompat` notification (play/pause/next/previous/close) so audio can continue with the screen off or from lock screen/Bluetooth controls. Toggle in Stats (on by default); notification permission is requested only when needed.
+- **Built-in downloads** - the download action lights up on watch/shorts/playlist pages and opens a sheet with MP4 video options and an audio-only option (M4A when available). Playlists can queue items. Streams are resolved on-device with NewPipeExtractor and handed to Android `DownloadManager` (saved to `Downloads/LightWutb/Videos/` and `Downloads/LightWutb/Music/`). No download proxy runs inside the app process.
+- **Local daily stats** - foreground screen time, unique videos/shorts/tracks, and blocked-request count are stored locally in SharedPreferences and shown in the Stats sheet.
+- **Matte obsidian UI** - dark, tonal surfaces separated by luminance and hairline borders, one quiet accent, two font weights, tabular numerals for live counters, and restrained motion. See `DESIGN.md`.
 
-## Option 1: Build Automatically on GitHub (Easiest)
-1. Push this folder (including `.github/workflows/build-apk.yml`) to a GitHub repo.
-2. Open the **Actions** tab and wait for **Build Light Wutb APK** to finish.
-3. Download **`Light-Wutb-v1.0.0-Release-APKs`** from Artifacts and install `app-arm64-v8a-release.apk` on your Meizu Lucky 08 (or `app-universal-release.apk` if sharing with unknown devices).
+## Notes
+- **Minimum Android:** API 26 (Android 8.0). **Target:** API 35.
+- **Permissions:** Internet, notifications (Android 13+ for playback controls), foreground media playback service, microphone (only for YouTube voice search permission requests), legacy external storage write only on API 26-28 for downloads.
+- **Privacy:** no analytics SDK, no account system. Media plays through YouTube/YouTube Music web surfaces inside system WebView; ad blocking and stats are local.
+- **License note:** NewPipeExtractor is GPLv3 and is used as an unmodified Maven dependency.
+- **Device support:** APK splits cover the four Android ABIs above. Real-device behavior can still vary by OEM WebView/Android build; playback/PiP issues should be diagnosed with `adb logcat -s LightWutbPip LightWutbPlayback LightWutbWebView`.
 
-## Option 2: Build Locally
+## Option 1: Build automatically on GitHub
+1. Push this repo to GitHub.
+2. Open the **Actions** tab and run/wait for **Build Light Wutb APK**.
+3. Download the **`Light-Wutb-v1.0.0-Release-APKs`** artifact (or the release asset). Install `app-arm64-v8a-release.apk` on most modern phones, or `app-universal-release.apk` if unsure.
+
+## Option 2: Build locally
 ```bash
 rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android i686-linux-android
 cargo install cargo-ndk

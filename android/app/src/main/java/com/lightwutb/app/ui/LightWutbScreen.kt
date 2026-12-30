@@ -764,7 +764,9 @@ fun LightWutbScreen(
                 fullscreenView = null
                 fullscreenCallback = null
             }
-            showDownloadSheet -> showDownloadSheet = false
+            showDownloadSheet -> {
+                if (downloadState !is DownloadUiState.Enqueuing) showDownloadSheet = false
+            }
             showStatsPanel -> showStatsPanel = false
             isPlayerExpanded -> {
                 // Non-destructive: minimize instead of stopping playback.
@@ -1100,6 +1102,7 @@ fun LightWutbScreen(
                         )
                     }
                 }
+                Spacer(modifier = Modifier.navigationBarsPadding())
             }
 
             AnimatedVisibility(
