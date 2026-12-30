@@ -364,11 +364,19 @@ fun LightWutbScreen(
         if (downloadableUrl == null) showDownloadSheet = false
     }
 
-    LaunchedEffect(inPipMode, webViewRef) {
-        val view = webViewRef ?: return@LaunchedEffect
+    LaunchedEffect(inPipMode, webViewRef, playerWebViewRef) {
         val js = "window.__lightWutbSetPipMode && window.__lightWutbSetPipMode(${if (inPipMode) "true" else "false"});"
-        runCatching { view.evaluateJavascript(js, null) }
-            .onFailure { Log.w("LightWutbPip", "Failed to toggle PiP CSS mode", it) }
+        listOfNotNull(webViewRef, playerWebViewRef).distinct().forEach { view ->
+            runCatching { view.evaluateJavascript(js, null) }
+                .onFailure { Log.w("LightWutbPip", "Failed to toggle PiP CSS mode", it) }
+        }
+    }
+
+    LaunchedEffect(inPipMode, hasPlayer) {
+        if (inPipMode && hasPlayer && !playerExpanded) {
+            playerExpanded = true
+            scrollChromeVisible.value = true
+        }
     }
 
     LaunchedEffect(webViewGeneration) {
@@ -576,17 +584,14 @@ fun LightWutbScreen(
         // Keep browse WebView on the feed (SPA navigations would otherwise land on watch page).
         val browse = webViewRef
         if (browse != null) {
+            val routedUrl = url
             val fallback = lastBrowseNonWatchUrl.ifBlank { mode.homeUrl }
             browse.post {
                 val now = browse.url.orEmpty()
-                if (isWatchLikeUrl(now)) {
-                    // Best-effort: stop media in browse before leaving watch page.
-                    runCatching {
-                        browse.evaluateJavascript(
-                            "(function(){try{var v=document.querySelector('video,audio'); if(v){v.pause();}}catch(_){}})();",
-                            null
-                        )
-                    }
+                // Only pull browse back if this routing is still active. Avoid stale runnables
+                // pausing/yanking the browse WebView after dismiss or a newer navigation.
+                val routingStillActive = lastRoutedWatchUrl == routedUrl && playerVisible
+                if (routingStillActive && isWatchLikeUrl(now)) {
                     if (browse.canGoBack()) {
                         browse.goBack()
                     } else {
@@ -661,6 +666,16 @@ fun LightWutbScreen(
                         null
                     )
                 }.onFailure { Log.w("LightWutbPlayback", "Media command '$command' failed", it) }
+            }
+            // If browse got stuck on a watch page (stale routing), return it to feed.
+            val browseNow = browse.url.orEmpty()
+            if (isWatchLikeUrl(browseNow)) {
+                val fallback = lastBrowseNonWatchUrl.ifBlank { mode.homeUrl }
+                if (browse.canGoBack()) {
+                    browse.goBack()
+                } else {
+                    browse.loadUrl(fallback)
+                }
             }
         }
     }
@@ -908,7 +923,7 @@ fun LightWutbScreen(
                     val anchors = DraggableAnchors {
                         MiniPlayerAnchor.Expanded at -with(density) { 96.dp.toPx() }
                         MiniPlayerAnchor.Minimized at 0f
-                        MiniPlayerAnchor.Dismissed at miniBarHeightPx * 1.4f
+                        MiniPlayerAnchor.Dismissed at miniBarHeightPx * 2.4f
                     }
                     playerAnchorState.updateAnchors(anchors, MiniPlayerAnchor.Minimized)
                     runCatching { playerAnchorState.animateTo(MiniPlayerAnchor.Minimized) }
