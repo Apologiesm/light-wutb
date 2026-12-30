@@ -100,18 +100,26 @@
         overflow: hidden !important;
       }
 
-      /* PiP viewport: force the active video/player to fill the small floating window. */
+      /* Compact viewport (system PiP / in-app miniplayer): force the active video/player to fill the window. */
       html.light-wutb-pip,
-      html.light-wutb-pip body {
+      html.light-wutb-miniplayer,
+      html.light-wutb-pip body,
+      html.light-wutb-miniplayer body {
         background: #000 !important;
         overflow: hidden !important;
       }
       html.light-wutb-pip #player,
+      html.light-wutb-miniplayer #player,
       html.light-wutb-pip #player-container-id,
+      html.light-wutb-miniplayer #player-container-id,
       html.light-wutb-pip .player-container,
+      html.light-wutb-miniplayer .player-container,
       html.light-wutb-pip ytm-player,
+      html.light-wutb-miniplayer ytm-player,
       html.light-wutb-pip #movie_player,
-      html.light-wutb-pip .html5-video-player {
+      html.light-wutb-miniplayer #movie_player,
+      html.light-wutb-pip .html5-video-player,
+      html.light-wutb-miniplayer .html5-video-player {
         position: fixed !important;
         top: 0 !important;
         left: 0 !important;
@@ -127,7 +135,8 @@
         background: #000 !important;
         transform: none !important;
       }
-      html.light-wutb-pip video {
+      html.light-wutb-pip video,
+      html.light-wutb-miniplayer video {
         width: 100vw !important;
         height: 100vh !important;
         max-height: 100vh !important;
@@ -347,24 +356,28 @@
       } catch (_) {}
     };
 
-    // Called from Android when entering/leaving PiP to make the video fill the viewport.
+    // Called from Android when entering/leaving PiP or in-app miniplayer compact mode.
+    // `enabled` controls the light-wutb-pip class; miniplayer class is managed by Kotlin.
+    // Visual compact mode is active when either class is present.
     window.__lightWutbSetPipMode = function (enabled) {
-      var wasPip = false;
+      var wasCompact = false;
       try {
         const rootEl = document.documentElement;
         if (rootEl) {
-          wasPip = rootEl.classList.contains('light-wutb-pip');
+          wasCompact = rootEl.classList.contains('light-wutb-pip') || rootEl.classList.contains('light-wutb-miniplayer');
           if (enabled) rootEl.classList.add('light-wutb-pip');
           else rootEl.classList.remove('light-wutb-pip');
         }
       } catch (_) {}
+      var compactNow = !!enabled;
+      try { compactNow = compactNow || !!(document.documentElement && document.documentElement.classList.contains('light-wutb-miniplayer')); } catch (_) {}
       try {
         const vids = Array.from(document.querySelectorAll('video'));
         const v = primaryVideo();
         if (v && vids.indexOf(v) === -1) vids.push(v);
         vids.forEach((video) => {
           try {
-            if (enabled) {
+            if (compactNow) {
               if (video.dataset.lwPipObjectFit === undefined) video.dataset.lwPipObjectFit = video.style.objectFit || '';
               video.style.objectFit = 'contain';
             } else {
@@ -380,8 +393,8 @@
         });
       } catch (_) {}
       try {
-        // Returning from PiP: nudge YouTube layout so the player reflows to the full window.
-        if (!enabled && wasPip) {
+        // Returning from compact mode (PiP or in-app miniplayer): nudge YouTube layout so the player reflows.
+        if (!compactNow && wasCompact) {
           window.dispatchEvent(new Event('resize'));
           setTimeout(function () { try { window.dispatchEvent(new Event('resize')); } catch (_) {} }, 120);
           setTimeout(function () { try { window.dispatchEvent(new Event('resize')); } catch (_) {} }, 500);

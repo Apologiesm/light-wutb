@@ -58,7 +58,9 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -150,7 +152,7 @@ private fun isWatchLikeUrl(url: String): Boolean {
 }
 
 private fun applyPlaybackGuards(webView: WebView, pip: Boolean, miniplayer: Boolean) {
-    val js = """(function(){function apply(){try{var root=document.documentElement;if(!root)return false;var p=${if (pip) "true" else "false"};var m=${if (miniplayer) "true" else "false"};if(p)root.classList.add('light-wutb-pip');else root.classList.remove('light-wutb-pip');if(m)root.classList.add('light-wutb-miniplayer');else root.classList.remove('light-wutb-miniplayer');if(typeof window.__lightWutbSetPipMode==='function'){try{window.__lightWutbSetPipMode(p);}catch(_){}}return true;}catch(_){return false;}}if(!apply()){setTimeout(apply,60);setTimeout(apply,250);}})();"""
+    val js = """(function(){function apply(){try{var root=document.documentElement;if(!root)return false;var p=${if (pip) "true" else "false"};var m=${if (miniplayer) "true" else "false"};var compact=p||m;if(m)root.classList.add('light-wutb-miniplayer');else root.classList.remove('light-wutb-miniplayer');if(typeof window.__lightWutbSetPipMode==='function'){try{window.__lightWutbSetPipMode(compact);}catch(_){}}else{if(compact)root.classList.add('light-wutb-pip');else root.classList.remove('light-wutb-pip');}return true;}catch(_){return false;}}if(!apply()){setTimeout(apply,60);setTimeout(apply,250);}})();"""
     runCatching { webView.evaluateJavascript(js, null) }
         .onFailure { Log.w("LightWutbPip", "Failed to apply playback guards pip=$pip mini=$miniplayer", it) }
 }
@@ -211,7 +213,9 @@ fun LightWutbScreen(
     latestMiniGuard.value = hasPlayer && !playerExpanded && !inPipMode
     val isFullscreenVideo = fullscreenView != null || playerFullscreenView != null
     val scrollChromeVisible = remember { mutableStateOf(true) }
-    val dockVisible = !inPipMode && !isFullscreenVideo && !isPlayerExpanded && (scrollChromeVisible.value || showStatsPanel || showDownloadSheet)
+    val miniVisible = hasPlayer && !isPlayerExpanded && !inPipMode && !isFullscreenVideo
+    val chromeVisible = !inPipMode && !isFullscreenVideo && !isPlayerExpanded && (scrollChromeVisible.value || showStatsPanel || showDownloadSheet)
+    val dockVisible = chromeVisible && !miniVisible
     val activeDownloadUrl = if (hasPlayer) playerCurrentUrl.ifBlank { currentUrl } else currentUrl
     val downloadableUrl = remember(activeDownloadUrl) { MediaDownloader.downloadableUrl(activeDownloadUrl) }
 
@@ -723,6 +727,8 @@ fun LightWutbScreen(
         if (!hasPlayer) return
         playerExpanded = false
         scrollChromeVisible.value = true
+        showStatsPanel = false
+        if (downloadState !is DownloadUiState.Enqueuing) showDownloadSheet = false
         // Apply pause guard before reparenting the WebView into the mini surface.
         playerWebViewRef?.let { applyPlaybackGuards(it, pip = inPipMode, miniplayer = true) }
         // Keep feed visible behind the miniplayer.
@@ -795,7 +801,7 @@ fun LightWutbScreen(
                 .then(if (!inPipMode && !isFullscreenVideo) Modifier.statusBarsPadding() else Modifier)
         ) {
             AnimatedVisibility(
-                visible = dockVisible,
+                visible = chromeVisible,
                 enter = slideInVertically(
                     animationSpec = spring(
                         dampingRatio = 0.84f,
@@ -967,7 +973,7 @@ fun LightWutbScreen(
             }
 
             // Miniplayer bar (docked) — 1:1 draggable via AnchoredDraggableState
-            if (hasPlayer && !isPlayerExpanded && !inPipMode && !isFullscreenVideo) {
+            if (miniVisible) {
                 val miniBarHeight = 72.dp
                 val miniBarHeightPx = with(density) { miniBarHeight.toPx() }
                 var miniAnchorsReady by remember(playerGeneration) { mutableStateOf(false) }
@@ -1001,10 +1007,11 @@ fun LightWutbScreen(
                     }
                 }
 
+                val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                        .padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = if (navBottom > 0.dp) navBottom else 6.dp)
                         .height(miniBarHeight)
                         .offset { IntOffset(0, safeOffset.roundToInt()) }
                         .anchoredDraggable(playerAnchorState, Orientation.Vertical)
@@ -1102,7 +1109,6 @@ fun LightWutbScreen(
                         )
                     }
                 }
-                Spacer(modifier = Modifier.navigationBarsPadding())
             }
 
             AnimatedVisibility(
@@ -1122,6 +1128,7 @@ fun LightWutbScreen(
                     )
                 ) { it }
             ) {
+                val dockNavBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
                 BottomDock(
                     mode = mode,
                     statsActive = showStatsPanel,
@@ -1188,8 +1195,12 @@ fun LightWutbScreen(
                     onReload = { webViewRef?.reload() },
                     onPip = onEnterPip,
                     modifier = Modifier
-                        .navigationBarsPadding()
-                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                        .padding(
+                            start = 12.dp,
+                            end = 12.dp,
+                            top = 10.dp,
+                            bottom = if (dockNavBottom > 0.dp) dockNavBottom else 10.dp
+                        )
                 )
             }
         }
