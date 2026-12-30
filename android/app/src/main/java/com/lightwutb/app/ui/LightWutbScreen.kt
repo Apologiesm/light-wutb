@@ -684,6 +684,15 @@ fun LightWutbScreen(
         if (!hasPlayer) return
         playerExpanded = false
         scrollChromeVisible.value = true
+        // Keep feed visible behind the miniplayer.
+        val browse = webViewRef
+        if (browse != null) {
+            val now = browse.url.orEmpty()
+            if (isWatchLikeUrl(now)) {
+                val fallback = lastBrowseNonWatchUrl.ifBlank { mode.homeUrl }
+                if (browse.canGoBack()) browse.goBack() else browse.loadUrl(fallback)
+            }
+        }
     }
 
     fun expandPlayer() {
