@@ -85,4 +85,23 @@
     // Some players check these directly.
     window.onblur = null;
   } catch (_) {}
+
+  // Block page-initiated pauses while in PiP mode (html.light-wutb-pip is set by Kotlin).
+  try {
+    if (!window.__lightWutbPauseGuardInstalled) {
+      window.__lightWutbPauseGuardInstalled = true;
+      window.__lightWutbAllowPause = 0;
+      var origPause = HTMLMediaElement.prototype.pause;
+      HTMLMediaElement.prototype.pause = function () {
+        try {
+          var root = document.documentElement;
+          var inPip = !!(root && root.classList && root.classList.contains('light-wutb-pip'));
+          if (inPip && !window.__lightWutbAllowPause) {
+            return;
+          }
+        } catch (_) {}
+        return origPause.apply(this, arguments);
+      };
+    }
+  } catch (_) {}
 })();

@@ -74,12 +74,27 @@ class MainActivity : ComponentActivity() {
     }
 
     @Volatile private var lastPlayingSeenAtMs: Long = 0L
+    @Volatile private var lastPipResumeScheduleAtMs: Long = 0L
 
     private val videoStateListener: (VideoPlaybackState) -> Unit = { state ->
         if (state.isPlaying && state.hasMedia) {
             lastPlayingSeenAtMs = SystemClock.elapsedRealtime()
         }
         updatePipParams(state)
+        // If playback drops while in/entering PiP (YouTube/page pause), nudge resume.
+        val inPipNow = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) isInPictureInPictureMode else inPipMode
+        val inPipTransition = pipEnterRequested ||
+            (pipAutoEnterRequestedAtMs > 0L &&
+                (SystemClock.elapsedRealtime() - pipAutoEnterRequestedAtMs) <= AUTO_PIP_TRANSITION_GRACE_MS)
+        if ((inPipNow || inPipTransition) && state.hasMedia && !state.isPlaying &&
+            wasPlayingBeforePip && !PlaybackCoordinator.isUserExplicitlyPaused()
+        ) {
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastPipResumeScheduleAtMs > 1_500L) {
+                lastPipResumeScheduleAtMs = now
+                schedulePipResumeChecks()
+            }
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

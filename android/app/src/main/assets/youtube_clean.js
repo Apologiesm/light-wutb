@@ -55,6 +55,27 @@
       window.onblur = null;
     } catch (_) {}
 
+    // ---- PiP/background: block page-initiated pauses while in PiP mode ----
+    // The Kotlin side toggles html.light-wutb-pip via __lightWutbSetPipMode().
+    // In PiP we only allow pauses coming from our own command handler.
+    try {
+      if (!window.__lightWutbPauseGuardInstalled) {
+        window.__lightWutbPauseGuardInstalled = true;
+        window.__lightWutbAllowPause = 0;
+        const origPause = HTMLMediaElement.prototype.pause;
+        HTMLMediaElement.prototype.pause = function () {
+          try {
+            const root = document.documentElement;
+            const inPip = !!(root && root.classList && root.classList.contains('light-wutb-pip'));
+            if (inPip && !window.__lightWutbAllowPause) {
+              return;
+            }
+          } catch (_) {}
+          return origPause.apply(this, arguments);
+        };
+      }
+    } catch (_) {}
+
     // Hide common mobile YouTube ad slots and promo banners cleanly
     const style = document.createElement('style');
     style.id = 'light-wutb-style';
@@ -303,13 +324,15 @@
           const p = video.play();
           if (p && typeof p.catch === 'function') p.catch(() => {});
         } else if (action === 'pause') {
-          video.pause();
+          try { window.__lightWutbAllowPause = (window.__lightWutbAllowPause || 0) + 1; } catch (_) {}
+          try { video.pause(); } finally { try { window.__lightWutbAllowPause = Math.max(0, (window.__lightWutbAllowPause || 1) - 1); } catch (_) {} }
         } else if (action === 'toggle') {
           if (video.paused || video.ended) {
             const p = video.play();
             if (p && typeof p.catch === 'function') p.catch(() => {});
           } else {
-            video.pause();
+            try { window.__lightWutbAllowPause = (window.__lightWutbAllowPause || 0) + 1; } catch (_) {}
+            try { video.pause(); } finally { try { window.__lightWutbAllowPause = Math.max(0, (window.__lightWutbAllowPause || 1) - 1); } catch (_) {} }
           }
         } else if (action === 'seekBack') {
           const next = Math.max(0, (video.currentTime || 0) - 10);
