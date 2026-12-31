@@ -104,6 +104,7 @@ object PlaybackCoordinator {
 
     /** Called from MediaJsBridge on the WebView JavaBridge thread. */
     fun onMediaState(
+        source: Any? = null,
         rawTitle: String?,
         rawArtist: String?,
         rawArtworkUrl: String?,
@@ -118,6 +119,10 @@ object PlaybackCoordinator {
         val cleanArtist = rawArtist?.replace('\n', ' ')?.trim().orEmpty()
         val cleanArtwork = rawArtworkUrl?.trim().orEmpty()
         mainHandler.post {
+            val owner = commandOwner
+            if (source != null && owner != null && source !== owner) {
+                return@post
+            }
             handleState(
                 cleanTitle,
                 cleanArtist,

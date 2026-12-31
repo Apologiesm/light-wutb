@@ -93,11 +93,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -215,6 +218,8 @@ fun LightWutbScreen(
     latestPipMode.value = inPipMode
     val latestMiniGuard = remember { mutableStateOf(false) }
     latestMiniGuard.value = hasPlayer && !playerExpanded && !inPipMode
+    var miniVideoBounds by remember { mutableStateOf<Rect?>(null) }
+    var expandedVideoBounds by remember { mutableStateOf<Rect?>(null) }
     val isFullscreenVideo = fullscreenView != null || playerFullscreenView != null
     val scrollChromeVisible = remember { mutableStateOf(true) }
     val miniVisible = hasPlayer && !isPlayerExpanded && !inPipMode && !isFullscreenVideo
@@ -458,6 +463,27 @@ fun LightWutbScreen(
         wasInPip = inPipMode
     }
 
+    LaunchedEffect(isPlayerExpanded, hasPlayer, playerWebViewRef, inPipMode) {
+        val wv = playerWebViewRef ?: return@LaunchedEffect
+        if (!hasPlayer) return@LaunchedEffect
+        // Reparenting between expanded and miniplayer surfaces changes the WebView viewport.
+        val miniGuard = !isPlayerExpanded && !inPipMode
+        val delays = longArrayOf(0L, 120L, 350L, 700L)
+        delays.forEach { delayMs ->
+            wv.postDelayed({
+                runCatching { wv.onResume() }
+                runCatching { wv.requestLayout(); wv.invalidate() }
+                runCatching { applyPlaybackGuards(wv, pip = inPipMode, miniplayer = miniGuard) }
+                runCatching {
+                    wv.evaluateJavascript(
+                        "try{window.dispatchEvent(new Event('resize'));}catch(_){}",
+                        null
+                    )
+                }
+            }, delayMs)
+        }
+    }
+
     LaunchedEffect(webViewGeneration) {
         if (webViewGeneration > 0) {
             showStatsPanel = false
@@ -466,6 +492,13 @@ fun LightWutbScreen(
         }
         fullscreenView = null
         fullscreenCallback = null
+    }
+
+    LaunchedEffect(playerGeneration) {
+        if (playerGeneration > 0) {
+            playerFullscreenView = null
+            playerFullscreenCallback = null
+        }
     }
 
     // Keep mode in sync if the user navigates across hosts inside the WebView.
@@ -627,12 +660,22 @@ fun LightWutbScreen(
             },
             onScroll = { _, _ -> },
             onApplyPlaybackGuards = { wv -> applyPlaybackGuards(wv, pip = latestPipMode.value, miniplayer = latestMiniGuard.value) }
-        ).also { playerWebViewRef = it }
+        ).also { wv ->
+            playerWebViewRef = wv
+            PlaybackCoordinator.bindWebCommands(wv) { command ->
+                runCatching {
+                    wv.evaluateJavascript(
+                        "window.__lightWutbMediaCommand && window.__lightWutbMediaCommand('$command');",
+                        null
+                    )
+                }.onFailure { Log.w("LightWutbPlayback", "Media command '$command' failed", it) }
+            }
+        }
     }
 
     browseNavInterceptor.intercept = intercept@{ url, userInitiated ->
         if (!isWatchLikeUrl(url)) return@intercept false
-        val sameAsPlayer = url == lastRoutedWatchUrl && hasPlayer
+        val sameAsPlayer = hasPlayer && (url == playerCurrentUrl || url == lastRoutedWatchUrl)
         val shouldRouteToPlayer = when {
             sameAsPlayer -> false
             hasPlayer && !userInitiated -> false // history bounce from our own goBack(); don't hijack player
@@ -647,6 +690,14 @@ fun LightWutbScreen(
                 playerVisible = true
                 playerExpanded = true
                 playerPageTitle = "Now playing"
+                PlaybackCoordinator.bindWebCommands(existing) { command ->
+                    runCatching {
+                        existing.evaluateJavascript(
+                            "window.__lightWutbMediaCommand && window.__lightWutbMediaCommand('$command');",
+                            null
+                        )
+                    }.onFailure { Log.w("LightWutbPlayback", "Media command '$command' failed", it) }
+                }
                 existing.loadUrl(url)
             } else {
                 playerCurrentUrl = url
@@ -726,8 +777,10 @@ fun LightWutbScreen(
         if (wv != null) {
             PlaybackCoordinator.unbindWebCommands(wv)
         }
+        val playerFsCallback = playerFullscreenCallback
         playerFullscreenView = null
         playerFullscreenCallback = null
+        runCatching { playerFsCallback?.onCustomViewHidden() }
         playerVisible = false
         playerExpanded = false
         playerCurrentUrl = ""
@@ -735,6 +788,8 @@ fun LightWutbScreen(
         playerProgress = 0
         playerWebViewRef = null
         lastRoutedWatchUrl = ""
+        miniVideoBounds = null
+        expandedVideoBounds = null
         PlaybackCoordinator.onPlayerDismissed()
         // Trigger remember(playerGeneration) to return null; DisposableEffect destroys old WebView.
         playerGeneration += 1
@@ -947,41 +1002,15 @@ fun LightWutbScreen(
                                 }
                             }
                         }
-                        Box(modifier = Modifier.fillMaxSize()) {
-                            key(playerGeneration) {
-                                AndroidView(
-                                    factory = { ctx ->
-                                        (expandedPlayer.parent as? ViewGroup)?.removeView(expandedPlayer)
-                                        expandedPlayer.isEnabled = true
-                                        FrameLayout(ctx).apply {
-                                            setBackgroundColor(android.graphics.Color.BLACK)
-                                            addView(
-                                                expandedPlayer,
-                                                FrameLayout.LayoutParams(
-                                                    ViewGroup.LayoutParams.MATCH_PARENT,
-                                                    ViewGroup.LayoutParams.MATCH_PARENT
-                                                )
-                                            )
-                                        }
-                                    },
-                                    update = { container ->
-                                        expandedPlayer.isEnabled = true
-                                        if (expandedPlayer.parent !== container) {
-                                            (expandedPlayer.parent as? ViewGroup)?.removeView(expandedPlayer)
-                                            container.removeAllViews()
-                                            container.addView(
-                                                expandedPlayer,
-                                                FrameLayout.LayoutParams(
-                                                    ViewGroup.LayoutParams.MATCH_PARENT,
-                                                    ViewGroup.LayoutParams.MATCH_PARENT
-                                                )
-                                            )
-                                        }
-                                    },
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            }
-                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Obsidian)
+                                .onGloballyPositioned { coords ->
+                                    val b = coords.boundsInRoot()
+                                    if (b.width > 0f && b.height > 0f) expandedVideoBounds = b
+                                }
+                        )
                     }
                 }
 
@@ -1077,53 +1106,18 @@ fun LightWutbScreen(
                         .padding(horizontal = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Mini video surface
+                    // Mini video surface placeholder (actual WebView is rendered once at root to avoid reparenting).
                     Box(
                         modifier = Modifier
                             .width(96.dp)
                             .height(54.dp)
                             .clip(RoundedCornerShape(10.dp))
-                            .background(Obsidian),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        val miniWv = playerWebViewRef
-                        if (miniWv != null) {
-                            key("mini-player-webview-$playerGeneration") {
-                                AndroidView(
-                                    factory = { ctx ->
-                                        (miniWv.parent as? ViewGroup)?.removeView(miniWv)
-                                        miniWv.isEnabled = false
-                                        FrameLayout(ctx).apply {
-                                            isClickable = false
-                                            isFocusable = false
-                                            addView(
-                                                miniWv,
-                                                FrameLayout.LayoutParams(
-                                                    ViewGroup.LayoutParams.MATCH_PARENT,
-                                                    ViewGroup.LayoutParams.MATCH_PARENT
-                                                )
-                                            )
-                                        }
-                                    },
-                                    update = { container ->
-                                        miniWv.isEnabled = false
-                                        if (miniWv.parent !== container) {
-                                            (miniWv.parent as? ViewGroup)?.removeView(miniWv)
-                                            container.removeAllViews()
-                                            container.addView(
-                                                miniWv,
-                                                FrameLayout.LayoutParams(
-                                                    ViewGroup.LayoutParams.MATCH_PARENT,
-                                                    ViewGroup.LayoutParams.MATCH_PARENT
-                                                )
-                                            )
-                                        }
-                                    },
-                                    modifier = Modifier.fillMaxSize()
-                                )
+                            .background(Obsidian)
+                            .onGloballyPositioned { coords ->
+                                val b = coords.boundsInRoot()
+                                if (b.width > 0f && b.height > 0f) miniVideoBounds = b
                             }
-                        }
-                    }
+                    )
 
                     Spacer(modifier = Modifier.width(10.dp))
 
@@ -1252,6 +1246,86 @@ fun LightWutbScreen(
                             end = 12.dp,
                             top = 10.dp,
                             bottom = if (dockNavBottom > 0.dp) dockNavBottom else 10.dp
+                        )
+                )
+            }
+        }
+
+        // Single mounted player WebView (no reparenting). Positioned over the expanded or mini placeholder.
+        val playerWv = playerWebViewRef
+        if (hasPlayer && playerWv != null) {
+            val showExpandedSurface = isPlayerExpanded || inPipMode
+            val isMiniSurface = miniVisible && !showExpandedSurface
+            val rawBounds = when {
+                showExpandedSurface -> expandedVideoBounds ?: miniVideoBounds
+                miniVisible -> miniVideoBounds ?: expandedVideoBounds
+                // Keep attached during transient states like fullscreen to avoid detach/black video.
+                else -> miniVideoBounds ?: expandedVideoBounds
+            }
+            val b = rawBounds ?: Rect(-2000f, -2000f, 1f, 1f)
+            val widthDp = with(density) { b.width.toDp() }
+            val heightDp = with(density) { b.height.toDp() }
+            val miniTapSource = remember { MutableInteractionSource() }
+            key(playerGeneration) {
+                AndroidView(
+                    factory = { ctx ->
+                        (playerWv.parent as? ViewGroup)?.removeView(playerWv)
+                        FrameLayout(ctx).apply {
+                            setBackgroundColor(android.graphics.Color.BLACK)
+                            isClickable = false
+                            isFocusable = false
+                            addView(
+                                playerWv,
+                                FrameLayout.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                    ViewGroup.LayoutParams.MATCH_PARENT
+                                )
+                            )
+                        }.also {
+                            playerWv.post {
+                                runCatching { playerWv.onResume() }
+                                runCatching { playerWv.requestLayout(); playerWv.invalidate() }
+                            }
+                        }
+                    },
+                    update = { container ->
+                        val miniNow = miniVisible && !(isPlayerExpanded || inPipMode)
+                        container.isClickable = false
+                        container.isFocusable = false
+                        container.isEnabled = !miniNow
+                        playerWv.isEnabled = !miniNow
+                        playerWv.isClickable = false
+                        playerWv.isFocusable = false
+                        if (playerWv.parent !== container) {
+                            (playerWv.parent as? ViewGroup)?.removeView(playerWv)
+                            container.removeAllViews()
+                            container.addView(
+                                playerWv,
+                                FrameLayout.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                    ViewGroup.LayoutParams.MATCH_PARENT
+                                )
+                            )
+                        }
+                        runCatching { playerWv.onResume() }
+                        playerWv.requestLayout()
+                        playerWv.invalidate()
+                    },
+                    modifier = Modifier
+                        .offset { IntOffset(b.left.roundToInt(), b.top.roundToInt()) }
+                        .size(widthDp, heightDp)
+                        .then(if (isMiniSurface) Modifier.clip(RoundedCornerShape(10.dp)) else Modifier)
+                        .then(
+                            if (isMiniSurface) Modifier.anchoredDraggable(
+                                state = playerAnchorState,
+                                orientation = Orientation.Vertical
+                            ) else Modifier
+                        )
+                        .then(
+                            if (isMiniSurface) Modifier.clickable(
+                                interactionSource = miniTapSource,
+                                indication = null
+                            ) { expandPlayer() } else Modifier
                         )
                 )
             }

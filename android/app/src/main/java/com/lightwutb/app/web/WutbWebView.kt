@@ -109,7 +109,8 @@ internal class TrackerJsBridge(
 
 /** Receives playback state from youtube_clean.js (called on the WebView JavaBridge thread). */
 internal class MediaJsBridge(
-    private val isTrustedPage: () -> Boolean
+    private val isTrustedPage: () -> Boolean,
+    private val sourceProvider: () -> Any
 ) {
     @JavascriptInterface
     fun onMediaState(
@@ -125,6 +126,7 @@ internal class MediaJsBridge(
     ) {
         if (!isTrustedPage()) return
         PlaybackCoordinator.onMediaState(
+            source = sourceProvider(),
             rawTitle = title,
             rawArtist = artist,
             rawArtworkUrl = artworkUrl,
@@ -207,7 +209,7 @@ fun createWutbWebView(
             },
             "LightWutbTracker"
         )
-        addJavascriptInterface(MediaJsBridge(isTrustedPage), "LightWutbMedia")
+        addJavascriptInterface(MediaJsBridge(isTrustedPage) { webView }, "LightWutbMedia")
 
         val baseUserAgent = settings.userAgentString
         settings.apply {

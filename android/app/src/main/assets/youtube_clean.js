@@ -393,12 +393,11 @@
         });
       } catch (_) {}
       try {
-        // Returning from compact mode (PiP or in-app miniplayer): nudge YouTube layout so the player reflows.
-        if (!compactNow && wasCompact) {
-          window.dispatchEvent(new Event('resize'));
-          setTimeout(function () { try { window.dispatchEvent(new Event('resize')); } catch (_) {} }, 120);
-          setTimeout(function () { try { window.dispatchEvent(new Event('resize')); } catch (_) {} }, 500);
-        }
+        // Nudge YouTube layout after compact-mode transitions (enter or leave) so the player reflows.
+        // Also run for same-state calls because the host WebView size may have changed (e.g. reparent to miniplayer).
+        window.dispatchEvent(new Event('resize'));
+        setTimeout(function () { try { window.dispatchEvent(new Event('resize')); } catch (_) {} }, 120);
+        setTimeout(function () { try { window.dispatchEvent(new Event('resize')); } catch (_) {} }, 500);
       } catch (_) {}
     };
 
