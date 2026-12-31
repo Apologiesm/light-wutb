@@ -1008,7 +1008,9 @@ fun LightWutbScreen(
                                 .background(Obsidian)
                                 .onGloballyPositioned { coords ->
                                     val b = coords.boundsInRoot()
-                                    if (b.width > 0f && b.height > 0f) expandedVideoBounds = b
+                                    if (b.width > 0f && b.height > 0f && b != expandedVideoBounds) {
+                                        expandedVideoBounds = b
+                                    }
                                 }
                         )
                     }
@@ -1115,7 +1117,9 @@ fun LightWutbScreen(
                             .background(Obsidian)
                             .onGloballyPositioned { coords ->
                                 val b = coords.boundsInRoot()
-                                if (b.width > 0f && b.height > 0f) miniVideoBounds = b
+                                if (b.width > 0f && b.height > 0f && b != miniVideoBounds) {
+                                    miniVideoBounds = b
+                                }
                             }
                     )
 
