@@ -4,9 +4,6 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.media.AudioAttributes
-import android.media.AudioFocusRequest
-import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
 import android.support.v4.media.MediaMetadataCompat
@@ -70,14 +67,6 @@ object PlaybackCoordinator {
     private var suppressedUntilNextPlay = false
     private var userExplicitlyPaused = false
     private var mediaSession: MediaSessionCompat? = null
-
-    private var audioFocusRequest: AudioFocusRequest? = null
-    private var hasAudioFocus = false
-    private var pausedByAudioFocusLoss = false
-
-    private val audioFocusChangeListener = AudioManager.OnAudioFocusChangeListener { change ->
-        mainHandler.post { handleAudioFocusChange(change) }
-    }
 
     private val artworkExecutor = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "light-wutb-artwork").apply { isDaemon = true }
@@ -183,9 +172,6 @@ object PlaybackCoordinator {
             suppressedUntilNextPlay = false
             userExplicitlyPaused = false
             if (!wasPlaying) askForNotificationPermissionOnce()
-            requestAudioFocusIfNeeded()
-        } else if (!pausedByAudioFocusLoss) {
-            abandonAudioFocusIfHeld()
         }
 
         val newState = currentVideoState()
@@ -369,6 +355,22 @@ object PlaybackCoordinator {
         }
     }
 
+    /** Player WebView was dismissed by the user; clear playback state and stop service without dispatching WebView commands. */
+    fun onPlayerDismissed() {
+        mainHandler.post {
+            val ctx = appContext ?: return@post
+            hasMedia = false
+            isPlaying = false
+            suppressedUntilNextPlay = true
+            videoWidth = 0
+            videoHeight = 0
+            positionSec = 0.0
+            isFullscreen = false
+            stopService(ctx)
+            videoStateListener?.invoke(currentVideoState())
+        }
+    }
+
     /** Activity/task is going away for good: stop audio and tear the notification down. */
     fun shutdown() {
         mainHandler.post {
@@ -453,76 +455,6 @@ object PlaybackCoordinator {
             .onFailure { Log.w(TAG, "Failed to dispatch '$command' to WebView", it) }
     }
 
-    private fun requestAudioFocusIfNeeded(): Boolean {
-        val ctx = appContext ?: return false
-        val am = ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return false
-        if (hasAudioFocus) return true
-        val request = audioFocusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-            .setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                    .build()
-            )
-            .setOnAudioFocusChangeListener(audioFocusChangeListener)
-            .build()
-            .also { audioFocusRequest = it }
-        val result = runCatching { am.requestAudioFocus(request) }
-            .getOrDefault(AudioManager.AUDIOFOCUS_REQUEST_FAILED)
-        hasAudioFocus = result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
-        if (hasAudioFocus) pausedByAudioFocusLoss = false
-        return hasAudioFocus
-    }
-
-    private fun abandonAudioFocusIfHeld() {
-        val ctx = appContext ?: return
-        val am = ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
-        val request = audioFocusRequest ?: run {
-            hasAudioFocus = false
-            pausedByAudioFocusLoss = false
-            return
-        }
-        if (hasAudioFocus || pausedByAudioFocusLoss) {
-            runCatching { am.abandonAudioFocusRequest(request) }
-        }
-        hasAudioFocus = false
-        pausedByAudioFocusLoss = false
-    }
-
-    private fun handleAudioFocusChange(change: Int) {
-        when (change) {
-            AudioManager.AUDIOFOCUS_GAIN -> {
-                val shouldResume = pausedByAudioFocusLoss && hasMedia && !userExplicitlyPaused && !suppressedUntilNextPlay
-                hasAudioFocus = true
-                pausedByAudioFocusLoss = false
-                if (shouldResume) {
-                    dispatchToWeb("play")
-                }
-            }
-            AudioManager.AUDIOFOCUS_LOSS -> {
-                hasAudioFocus = false
-                pausedByAudioFocusLoss = false
-                audioFocusRequest?.let { request ->
-                    val ctx = appContext
-                    val am = ctx?.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-                    if (am != null) runCatching { am.abandonAudioFocusRequest(request) }
-                }
-                if (isPlaying || hasMedia) {
-                    dispatchToWeb("pause")
-                }
-            }
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
-                if (isPlaying) {
-                    pausedByAudioFocusLoss = true
-                    hasAudioFocus = false
-                    dispatchToWeb("pause")
-                } else {
-                    hasAudioFocus = false
-                }
-            }
-        }
-    }
 
     /**
      * Starts the foreground service on first play, or refreshes the already-posted notification
@@ -590,7 +522,6 @@ object PlaybackCoordinator {
     }
 
     private fun stopService(ctx: Context) {
-        abandonAudioFocusIfHeld()
         mediaSession?.let { session ->
             runCatching {
                 session.isActive = false

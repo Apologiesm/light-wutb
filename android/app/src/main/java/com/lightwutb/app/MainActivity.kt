@@ -4,7 +4,6 @@ import android.Manifest
 import android.app.PendingIntent
 import android.app.PictureInPictureParams
 import android.app.RemoteAction
-import android.content.ComponentCallbacks2
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
@@ -17,7 +16,6 @@ import android.os.SystemClock
 import android.util.Log
 import android.util.Rational
 import android.webkit.CookieManager
-import android.webkit.WebView
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -53,9 +51,6 @@ class MainActivity : ComponentActivity() {
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val pipResumeHandler = Handler(Looper.getMainLooper())
     private val pipResumeCallbacks = mutableListOf<Runnable>()
-
-    @Volatile private var browseWebViewRef: WebView? = null
-    @Volatile private var playerWebViewRef: WebView? = null
 
     // Registered at construction time (before STARTED); launched lazily on the first playback
     // or when the user enables background play, never during cold start.
@@ -138,9 +133,7 @@ class MainActivity : ComponentActivity() {
                         statsStore = statsStore,
                         isForeground = isForeground,
                         inPipMode = inPipMode,
-                        onEnterPip = { enterVideoPip() },
-                        onBrowseWebViewChanged = { browseWebViewRef = it },
-                        onPlayerWebViewChanged = { playerWebViewRef = it }
+                        onEnterPip = { enterVideoPip() }
                     )
                 }
             }
@@ -496,25 +489,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    override fun onTrimMemory(level: Int) {
-        super.onTrimMemory(level)
-        if (level < ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) return
-        val browse = browseWebViewRef ?: return
-        if (playerWebViewRef == null) return
-        if (!isForeground || inPipMode) {
-            runCatching { browse.onPause() }
-                .onFailure { Log.w(TAG, "Failed to pause inactive browse WebView on trim level=$level", it) }
-            Log.i(TAG, "Paused inactive browse WebView (trim memory level=$level)")
-        }
-    }
-
     override fun onDestroy() {
         cancelPipResumeChecks("destroy")
         pipResumeHandler.removeCallbacksAndMessages(null)
         wasPlayingBeforePip = false
         pipExitAtMs = 0L
-        browseWebViewRef = null
-        playerWebViewRef = null
         PlaybackCoordinator.bindPermissionRequester(null)
         PlaybackCoordinator.bindVideoStateListener(null)
         // Finishing for good (Back / removed task): stop audio and tear the notification down.

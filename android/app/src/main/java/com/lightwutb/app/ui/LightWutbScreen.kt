@@ -165,9 +165,7 @@ fun LightWutbScreen(
     statsStore: UsageStatsStore,
     isForeground: Boolean,
     inPipMode: Boolean,
-    onEnterPip: () -> Unit,
-    onBrowseWebViewChanged: (WebView?) -> Unit = {},
-    onPlayerWebViewChanged: (WebView?) -> Unit = {}
+    onEnterPip: () -> Unit
 ) {
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
@@ -429,13 +427,6 @@ fun LightWutbScreen(
         }
     }
 
-    LaunchedEffect(isForeground, inPipMode, isFullscreenVideo, hasPlayer, isPlayerExpanded, webViewRef) {
-        val browse = webViewRef ?: return@LaunchedEffect
-        val browseInactive = hasPlayer && (isPlayerExpanded || inPipMode || isFullscreenVideo || !isForeground)
-        runCatching {
-            if (browseInactive) browse.onPause() else browse.onResume()
-        }
-    }
 
     LaunchedEffect(inPipMode, hasPlayer) {
         if (inPipMode && hasPlayer && !playerExpanded) {
@@ -601,10 +592,6 @@ fun LightWutbScreen(
         ).also { webViewRef = it }
     }
 
-    LaunchedEffect(webView) {
-        onBrowseWebViewChanged(webView)
-    }
-
     val playerWebView = remember(playerGeneration) {
         if (!playerVisible && playerCurrentUrl.isBlank()) return@remember null
         createWutbWebView(
@@ -641,10 +628,6 @@ fun LightWutbScreen(
             onScroll = { _, _ -> },
             onApplyPlaybackGuards = { wv -> applyPlaybackGuards(wv, pip = latestPipMode.value, miniplayer = latestMiniGuard.value) }
         ).also { playerWebViewRef = it }
-    }
-
-    LaunchedEffect(playerWebView) {
-        onPlayerWebViewChanged(playerWebView)
     }
 
     browseNavInterceptor.intercept = intercept@{ url, userInitiated ->
@@ -752,6 +735,7 @@ fun LightWutbScreen(
         playerProgress = 0
         playerWebViewRef = null
         lastRoutedWatchUrl = ""
+        PlaybackCoordinator.onPlayerDismissed()
         // Trigger remember(playerGeneration) to return null; DisposableEffect destroys old WebView.
         playerGeneration += 1
         // Restore command routing to browse webview (key may not change if browse is still active target).
