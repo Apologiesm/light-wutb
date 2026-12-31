@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Apologiesm/light-wutb/releases/tag/v1.0.0">Release</a> ?
+  <a href="https://github.com/Apologiesm/light-wutb/releases">Releases</a> ?
   <a href="https://github.com/Apologiesm/light-wutb/actions/workflows/build-apk.yml">CI builds</a> ?
   <a href="#download">Download</a> ?
   <a href="#build-from-source">Build from source</a>
@@ -18,7 +18,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/Android-8.0%2B%20(API%2026)-3DDC84?logo=android&logoColor=white" alt="Android 8.0+" />
   <img src="https://img.shields.io/badge/Target-API%2035-2ea44f" alt="Target API 35" />
-  <img src="https://img.shields.io/badge/Version-1.0.0-93A6C0" alt="Version 1.0.0" />
+  <img src="https://img.shields.io/badge/Version-1.1.0-93A6C0" alt="Version 1.1.0" />
   <img src="https://img.shields.io/badge/License-GPL--3.0-blue" alt="License GPL-3.0" />
 </p>
 
@@ -28,7 +28,7 @@
 
 Light Wutb is a small Android client for YouTube and YouTube Music built with Kotlin, Jetpack Compose, and the system WebView. It focuses on a clean matte interface, native ad/tracker blocking, practical playback controls, and a download flow that stays on-device.
 
-> **Project status:** v1.0.0 release APKs are published. The app has been built and smoke-tested in CI (including an Android emulator smoke test), but real-device behavior can still vary by OEM, Android version, and WebView build.
+> **Project status:** v1.0.0 APKs are published. This source tree is versioned as v1.1.0 and has CI build/smoke-test coverage, but real-device behavior can still vary by OEM, Android version, and WebView build.
 
 ## Preview
 
@@ -63,7 +63,7 @@ Light Wutb is a small Android client for YouTube and YouTube Music built with Ko
 
 ## Download
 
-Download the latest APKs from the **[v1.0.0 release page](https://github.com/Apologiesm/light-wutb/releases/tag/v1.0.0)**.
+Download APKs from the **[Releases page](https://github.com/Apologiesm/light-wutb/releases)**. The latest published release is v1.0.0. Source changes for v1.1.0 are in this repository and should be built from CI or source until a v1.1.0 release is published.
 
 ### Which APK should I install?
 
@@ -82,6 +82,25 @@ All APKs are built from the same source and release workflow.
 1. Download the APK that matches your device.
 2. Open it on your Android device and allow installation from your browser/file manager if prompted.
 3. Launch **Light Wutb**.
+
+### Checksums and upgrades
+
+- Release builds include a `SHA256SUMS.txt` file next to the APK assets.
+- After downloading an APK and `SHA256SUMS.txt`, verify the file on desktop:
+
+  ```bash
+  sha256sum -c SHA256SUMS.txt
+  ```
+
+  On Windows PowerShell, you can also compare a single file hash:
+
+  ```powershell
+  Get-FileHash .\app-arm64-v8a-release.apk -Algorithm SHA256
+  ```
+
+- Android only installs an update over an existing app when the APK is signed with the same signing key.
+- If you switch between debug-signed and release-keystore-signed builds (or any other different signing key), Android will refuse the upgrade. Export/back up anything you need first, then uninstall the old build and install the new one.
+- Light Wutb stores settings and local stats on-device; there is no account sync or cloud backup.
 
 ## Permissions
 
@@ -154,16 +173,28 @@ gradle assembleRelease
 
 The CI workflow also builds release APKs, verifies that all 4 ABI `.so` libraries are present, and runs an emulator smoke test. See [`.github/workflows/build-apk.yml`](.github/workflows/build-apk.yml).
 
-## Verification and limitations
+## Verification
 
-- CI verifies: release APK build, native `.so` presence for all 4 ABIs, emulator install/launch smoke test, Rust adblock engine initialization, and a basic WebView/YouTube load smoke path.
-- Real-device behavior can vary across OEMs, Android versions, and WebView implementations.
-- Playback/PiP/miniplayer behavior should be validated on real hardware for the target device.
-- For playback issues, useful logs are:
+- CI builds release APKs, verifies native `.so` presence for all 4 ABIs, runs an API 35 emulator smoke test, and checks that the Rust adblock engine initializes and the WebView/YouTube smoke path loads.
+- GitHub Actions also runs a weekly scheduled API 35 emulator smoke test and can be triggered manually with `workflow_dispatch`.
+- Local release builds are possible when Android SDK/NDK, JDK 17, Rust targets, and `cargo-ndk` are installed.
+
+For playback issues, useful logs are:
 
 ```bash
 adb logcat -s LightWutbPip LightWutbPlayback LightWutbWebView
 ```
+
+## Known limitations
+
+- **WebView-dependent behavior:** Playback, sign-in flows, and page behavior depend on the installed Android System WebView and YouTube web changes.
+- **Real-device differences:** OEM power management, Android version, and WebView implementation can change background playback, PiP, miniplayer, and media-session behavior. Real-device testing is still required.
+- **Background playback restrictions:** Some OEMs stop background audio unless the user allows unrestricted battery usage for Light Wutb. The app includes a Settings shortcut, but OEM behavior varies.
+- **Download limitations:** Downloads depend on NewPipeExtractor and YouTube responses. Some videos may be unavailable, rate-limited, region/age restricted, private, DRM protected, or require sign-in/captcha.
+- **Download formats:** The download sheet offers available progressive MP4 video options and one audio-only option when available. It is not a full-format downloader.
+- **No automatic updater:** Update checks are manual, use the GitHub Releases API, and open the release page. There is no silent/background update download or install.
+- **Signing and upgrades:** Release builds fall back to debug signing unless a persistent release keystore is configured. CI supports GitHub Secrets `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, and `KEY_PASSWORD` (mapped to `LIGHT_WUTB_*` build env vars). APKs signed with different keys cannot upgrade in place.
+- **No account sync:** Settings and local stats stay on-device.
 
 ## License
 
@@ -174,3 +205,4 @@ This project is licensed under the **GNU General Public License v3.0 (GPL-3.0)**
 ## Disclaimer
 
 Light Wutb is an independent client project. YouTube and YouTube Music are trademarks of Google LLC. This project is not affiliated with or endorsed by Google.
+

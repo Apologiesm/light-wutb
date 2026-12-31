@@ -12,8 +12,8 @@ android {
         applicationId = "com.lightwutb.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 12
-        versionName = "1.0.0"
+        versionCode = 13
+        versionName = "1.1.0"
     }
 
     // Generates ultra-light per-CPU APKs AND one universal APK for any device
@@ -30,8 +30,20 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            // Signed so the release APK installs directly (sideload-ready).
-            signingConfig = signingConfigs.getByName("debug")
+            val keystorePath = System.getenv("LIGHT_WUTB_KEYSTORE_PATH")?.trim().orEmpty()
+            val hasKeystore = keystorePath.isNotBlank() && file(keystorePath).exists()
+            // Use a persistent release keystore when CI/local env provides one; fall back to
+            // debug signing so release APKs remain sideload-ready without secrets.
+            signingConfig = if (hasKeystore) {
+                signingConfigs.create("release") {
+                    storeFile = file(keystorePath)
+                    storePassword = System.getenv("LIGHT_WUTB_KEYSTORE_PASSWORD").orEmpty()
+                    keyAlias = System.getenv("LIGHT_WUTB_KEY_ALIAS")?.trim().orEmpty()
+                    keyPassword = System.getenv("LIGHT_WUTB_KEY_PASSWORD").orEmpty()
+                }
+            } else {
+                signingConfigs.getByName("debug")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
