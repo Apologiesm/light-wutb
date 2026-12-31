@@ -28,7 +28,7 @@
 
 Light Wutb is a small Android client for YouTube and YouTube Music built with Kotlin, Jetpack Compose, and the system WebView. It focuses on a clean matte interface, native ad/tracker blocking, practical playback controls, and a download flow that stays on-device.
 
-> **Project status:** v1.0.0 APKs are published. This source tree is versioned as v1.1.0 and has CI build/smoke-test coverage, but real-device behavior can still vary by OEM, Android version, and WebView build.
+> **Project status:** v1.1.0 is the current release. CI builds, verifies 4 ABIs, and runs an API 35 emulator smoke test on every push to `main`; real-device behavior can still vary by OEM, Android version, and WebView build.
 
 ## Preview
 
@@ -63,7 +63,7 @@ Light Wutb is a small Android client for YouTube and YouTube Music built with Ko
 
 ## Download
 
-Download APKs from the **[Releases page](https://github.com/Apologiesm/light-wutb/releases)**. The latest published release is v1.0.0. Source changes for v1.1.0 are in this repository and should be built from CI or source until a v1.1.0 release is published.
+Download APKs from the **[Releases page](https://github.com/Apologiesm/light-wutb/releases)**. The latest release is **v1.1.0**. Each release includes per-ABI APKs, a universal APK, and `SHA256SUMS.txt`.
 
 ### Which APK should I install?
 
