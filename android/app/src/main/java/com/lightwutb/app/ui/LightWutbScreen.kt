@@ -163,7 +163,9 @@ fun LightWutbScreen(
     statsStore: UsageStatsStore,
     isForeground: Boolean,
     inPipMode: Boolean,
-    onEnterPip: () -> Unit
+    onEnterPip: () -> Unit,
+    onBrowseWebViewChanged: (WebView?) -> Unit = {},
+    onPlayerWebViewChanged: (WebView?) -> Unit = {}
 ) {
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
@@ -390,6 +392,13 @@ fun LightWutbScreen(
         }
     }
 
+    LaunchedEffect(isForeground, inPipMode, isFullscreenVideo, hasPlayer, isPlayerExpanded, webView) {
+        val browseInactive = hasPlayer && (isPlayerExpanded || inPipMode || isFullscreenVideo || !isForeground)
+        runCatching {
+            if (browseInactive) webView.onPause() else webView.onResume()
+        }
+    }
+
     LaunchedEffect(inPipMode, hasPlayer) {
         if (inPipMode && hasPlayer && !playerExpanded) {
             playerExpanded = true
@@ -554,6 +563,10 @@ fun LightWutbScreen(
         ).also { webViewRef = it }
     }
 
+    LaunchedEffect(webView) {
+        onBrowseWebViewChanged(webView)
+    }
+
     val playerWebView = remember(playerGeneration) {
         if (!playerVisible && playerCurrentUrl.isBlank()) return@remember null
         createWutbWebView(
@@ -590,6 +603,10 @@ fun LightWutbScreen(
             onScroll = { _, _ -> },
             onApplyPlaybackGuards = { wv -> applyPlaybackGuards(wv, pip = latestPipMode.value, miniplayer = latestMiniGuard.value) }
         ).also { playerWebViewRef = it }
+    }
+
+    LaunchedEffect(playerWebView) {
+        onPlayerWebViewChanged(playerWebView)
     }
 
     browseNavInterceptor.intercept = intercept@{ url, userInitiated ->
@@ -956,6 +973,15 @@ fun LightWutbScreen(
                         settings.backgroundPlayEnabled = enabled
                         PlaybackCoordinator.onBackgroundPlaySettingChanged()
                         if (enabled) PlaybackCoordinator.askForNotificationPermissionOnce()
+                    },
+                    onOpenBatterySettings = {
+                        val intent = android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                            data = android.net.Uri.parse("package:${context.packageName}")
+                        }
+                        val opened = runCatching { context.startActivity(intent) }.isSuccess
+                        if (!opened) {
+                            Toast.makeText(context, "Could not open app settings", Toast.LENGTH_SHORT).show()
+                        }
                     },
                     onDismiss = { showStatsPanel = false },
                     onReset = { statsStore.resetToday() },
@@ -1553,6 +1579,7 @@ private fun StatsOverlay(
     stats: DailyUsageSnapshot,
     backgroundPlay: Boolean,
     onToggleBackgroundPlay: (Boolean) -> Unit,
+    onOpenBatterySettings: () -> Unit,
     onDismiss: () -> Unit,
     onReset: () -> Unit,
     modifier: Modifier = Modifier
@@ -1760,6 +1787,33 @@ private fun StatsOverlay(
                         checked = backgroundPlay,
                         onCheckedChange = onToggleBackgroundPlay
                     )
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+                HorizontalDivider(color = Hairline, thickness = 1.dp)
+                Spacer(modifier = Modifier.height(14.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Battery optimization",
+                            color = TextPrimary,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.W400
+                        )
+                        Spacer(modifier = Modifier.height(3.dp))
+                        Text(
+                            text = "Some phones stop background playback. Allow unrestricted battery use for Light Wutb.",
+                            color = TextSecondary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.W400
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(16.dp))
+                    PressableTextAction(label = "Open settings", onClick = onOpenBatterySettings, color = TextPrimary)
                 }
 
                 Spacer(modifier = Modifier.height(16.dp))
