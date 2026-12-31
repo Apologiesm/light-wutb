@@ -8,7 +8,7 @@ name = "light_wutb_adblock"
 crate-type = ["cdylib"]
 
 [dependencies]
-adblock = "0.12"
+adblock = "0.14"
 jni = "0.21"
 
 [profile.release]
