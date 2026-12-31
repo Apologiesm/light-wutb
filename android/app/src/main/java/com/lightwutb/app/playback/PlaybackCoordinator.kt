@@ -41,6 +41,8 @@ object PlaybackCoordinator {
     private const val PIP_TAG = "LightWutbPip"
     private const val ARTWORK_USER_AGENT =
         "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+    private const val MAX_ARTWORK_BYTES = 2 * 1024 * 1024
+    private const val MAX_ARTWORK_DIM_PX = 512
 
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -57,6 +59,7 @@ object PlaybackCoordinator {
     private var isPlaying = false
     private var title = ""
     private var artist = ""
+    @Volatile
     private var artworkUrl = ""
     private var artworkBitmap: Bitmap? = null
     private var videoWidth = 0
@@ -220,6 +223,7 @@ object PlaybackCoordinator {
             return
         }
         artworkExecutor.execute {
+            if (artworkUrl != url) return@execute
             val bitmap = fetchArtwork(url)
             mainHandler.post {
                 if (artworkUrl == url) {
@@ -231,6 +235,7 @@ object PlaybackCoordinator {
     }
 
     private fun fetchArtwork(url: String): Bitmap? {
+        if (artworkUrl != url) return null
         var connection: HttpURLConnection? = null
         return try {
             connection = (URL(url).openConnection() as HttpURLConnection).apply {
@@ -240,14 +245,47 @@ object PlaybackCoordinator {
                 setRequestProperty("User-Agent", ARTWORK_USER_AGENT)
                 setRequestProperty("Accept", "image/*,*/*;q=0.8")
             }
+            if (artworkUrl != url) return null
             if (connection.responseCode !in 200..299) return null
-            connection.inputStream.use { BitmapFactory.decodeStream(it) }
+            val bytes = connection.inputStream.use { input ->
+                val buffer = java.io.ByteArrayOutputStream()
+                val chunk = ByteArray(8 * 1024)
+                var total = 0
+                while (true) {
+                    val read = input.read(chunk)
+                    if (read <= 0) break
+                    total += read
+                    if (total > MAX_ARTWORK_BYTES) return null
+                    buffer.write(chunk, 0, read)
+                }
+                buffer.toByteArray()
+            }
+            if (artworkUrl != url || bytes.isEmpty()) return null
+            decodeArtwork(bytes)
         } catch (t: Throwable) {
             Log.w(TAG, "Artwork fetch failed", t)
             null
         } finally {
             connection?.disconnect()
         }
+    }
+
+    private fun decodeArtwork(bytes: ByteArray): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        val srcW = bounds.outWidth
+        val srcH = bounds.outHeight
+        if (srcW <= 0 || srcH <= 0) return null
+
+        var sample = 1
+        while (srcW / sample > MAX_ARTWORK_DIM_PX * 2 || srcH / sample > MAX_ARTWORK_DIM_PX * 2) {
+            sample *= 2
+        }
+        val options = BitmapFactory.Options().apply {
+            inSampleSize = sample.coerceAtLeast(1)
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
     }
 
     private fun refreshMetadataIfActive() {

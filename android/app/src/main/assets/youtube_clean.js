@@ -150,7 +150,7 @@
     function sweepAds() {
       try {
         const skipBtn = document.querySelector(
-          '.ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-skip-ad-button, [class*="skip-button"]'
+          '.ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-skip-ad-button, .ytp-ad-skip-button-container button, .ytp-ad-skip-button-slot button'
         );
         if (skipBtn && typeof skipBtn.click === 'function') {
           skipBtn.click();
@@ -469,12 +469,18 @@
       }, 80);
     });
 
-    const observer = new MutationObserver(() => {
-      sweepAds();
-      reportCurrentRoute();
-      trackVideos();
-      reportMediaState(false);
-    });
+    let mutationWorkTimer = 0;
+    const scheduleMutationWork = () => {
+      if (mutationWorkTimer) return;
+      mutationWorkTimer = setTimeout(() => {
+        mutationWorkTimer = 0;
+        sweepAds();
+        reportCurrentRoute();
+        trackVideos();
+        reportMediaState(false);
+      }, 250);
+    };
+    const observer = new MutationObserver(scheduleMutationWork);
     observer.observe(root, { childList: true, subtree: true });
     setInterval(() => {
       sweepAds();

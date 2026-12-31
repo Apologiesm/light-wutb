@@ -29,10 +29,21 @@ fn build_engine(rules_text: &str) -> Engine {
     Engine::from_filter_set(filter_set, true)
 }
 
+fn jstring_to_string(env: &mut JNIEnv, s: &JString) -> Option<String> {
+    match env.get_string(s) {
+        Ok(v) => Some(v.to_string_lossy().into_owned()),
+        Err(_) => {
+            if env.exception_check().unwrap_or(false) {
+                let _ = env.exception_clear();
+            }
+            None
+        }
+    }
+}
+
 fn init_engine(mut env: JNIEnv, rules_jstr: JString) -> jboolean {
-    let rules = match env.get_string(&rules_jstr) {
-        Ok(s) => s.to_string_lossy().into_owned(),
-        Err(_) => return 0,
+    let Some(rules) = jstring_to_string(&mut env, &rules_jstr) else {
+        return 0;
     };
 
     let engine = build_engine(&rules);
@@ -46,18 +57,13 @@ fn should_block(
     source_url_jstr: JString,
     request_type_jstr: JString,
 ) -> jboolean {
-    let url = match env.get_string(&url_jstr) {
-        Ok(s) => s.to_string_lossy().into_owned(),
-        Err(_) => return 0,
+    let Some(url) = jstring_to_string(&mut env, &url_jstr) else {
+        return 0;
     };
-    let source_url = match env.get_string(&source_url_jstr) {
-        Ok(s) => s.to_string_lossy().into_owned(),
-        Err(_) => return 0,
+    let Some(source_url) = jstring_to_string(&mut env, &source_url_jstr) else {
+        return 0;
     };
-    let req_type = match env.get_string(&request_type_jstr) {
-        Ok(s) => s.to_string_lossy().into_owned(),
-        Err(_) => "other".to_string(),
-    };
+    let req_type = jstring_to_string(&mut env, &request_type_jstr).unwrap_or_else(|| "other".to_string());
 
     let request = match Request::new(&url, &source_url, &req_type) {
         Ok(r) => r,

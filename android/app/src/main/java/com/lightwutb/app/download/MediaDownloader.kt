@@ -28,6 +28,7 @@ private const val TAG = "LightWutbDownload"
 private const val EXTRACTOR_USER_AGENT =
     "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
 private const val MAX_PLAYLIST_ITEMS = 50
+private const val MAX_EXTRACTOR_RESPONSE_BYTES = 8 * 1024 * 1024
 
 enum class DownloadKind { VIDEO, AUDIO }
 
@@ -168,7 +169,7 @@ object MediaDownloader {
         val video = DownloadOption(
             kind = DownloadKind.VIDEO,
             label = "Video playlist",
-            detail = "$count items$suffix · saved as MP4",
+            detail = "$count items$suffix · MP4 when available; items without a muxed MP4 may save as video-only or be skipped",
             url = url,
             fileName = "$safeBase.mp4",
             mimeType = "video/mp4",
@@ -488,7 +489,21 @@ private class ExtractorDownloader : Downloader() {
             } else {
                 connection.errorStream
             }
-            val body = stream?.use { String(it.readBytes(), Charsets.UTF_8) } ?: ""
+            val body = stream?.use { input ->
+                val buffer = java.io.ByteArrayOutputStream()
+                val chunk = ByteArray(8 * 1024)
+                var total = 0
+                while (true) {
+                    val read = input.read(chunk)
+                    if (read <= 0) break
+                    total += read
+                    if (total > MAX_EXTRACTOR_RESPONSE_BYTES) {
+                        throw java.io.IOException("Response too large")
+                    }
+                    buffer.write(chunk, 0, read)
+                }
+                buffer.toString(Charsets.UTF_8.name())
+            }.orEmpty()
             if (responseCode == 429) {
                 throw ReCaptchaException("ReCaptcha challenge requested", targetUrl)
             }

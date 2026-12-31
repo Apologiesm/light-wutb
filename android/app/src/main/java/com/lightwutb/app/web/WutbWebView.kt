@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.graphics.Bitmap
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -27,12 +28,40 @@ import com.lightwutb.app.data.UsageStatsStore
 import com.lightwutb.app.playback.PlaybackCoordinator
 import java.io.ByteArrayInputStream
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 private const val TAG = "LightWutbWebView"
 const val YOUTUBE_HOME_URL = "https://m.youtube.com/"
 const val YOUTUBE_MUSIC_HOME_URL = "https://music.youtube.com/"
 private const val MAX_MAIN_FRAME_RETRIES = 3
 private const val MAIN_FRAME_RETRY_DELAY_MS = 2500L
+
+private val TRUSTED_YOUTUBE_HOSTS = setOf(
+    "m.youtube.com",
+    "www.youtube.com",
+    "youtube.com",
+    "music.youtube.com"
+)
+
+private val TRUSTED_PERMISSION_HOSTS = TRUSTED_YOUTUBE_HOSTS + setOf(
+    "accounts.google.com",
+    "www.google.com",
+    "google.com"
+)
+
+private fun isTrustedYouTubeHost(url: String?): Boolean {
+    val uri = runCatching { Uri.parse(url.orEmpty()) }.getOrNull() ?: return false
+    val scheme = uri.scheme?.lowercase() ?: return false
+    val host = uri.host?.lowercase() ?: return false
+    return scheme == "https" && host in TRUSTED_YOUTUBE_HOSTS
+}
+
+private fun isTrustedPermissionOrigin(origin: String?): Boolean {
+    val uri = runCatching { Uri.parse(origin.orEmpty()) }.getOrNull() ?: return false
+    val scheme = uri.scheme?.lowercase() ?: return false
+    val host = uri.host?.lowercase() ?: return false
+    return scheme == "https" && host in TRUSTED_PERMISSION_HOSTS
+}
 
 /** Fresh response per blocked request: a shared stream must never be reused across calls. */
 private fun emptyResponse(): WebResourceResponse = WebResourceResponse(
@@ -46,22 +75,26 @@ private fun emptyResponse(): WebResourceResponse = WebResourceResponse(
 
 internal class TrackerJsBridge(
     private val statsStore: UsageStatsStore,
+    private val isTrustedPage: () -> Boolean,
     private val routeCallback: (String) -> Unit
 ) {
     @JavascriptInterface
     fun onVideoOpened(videoId: String) {
+        if (!isTrustedPage()) return
         Log.i(TAG, "Tracked video: $videoId")
         statsStore.recordVideo(videoId)
     }
 
     @JavascriptInterface
     fun onShortOpened(shortId: String) {
+        if (!isTrustedPage()) return
         Log.i(TAG, "Tracked short: $shortId")
         statsStore.recordShort(shortId)
     }
 
     @JavascriptInterface
     fun onTrackOpened(trackId: String) {
+        if (!isTrustedPage()) return
         Log.i(TAG, "Tracked track: $trackId")
         statsStore.recordTrack(trackId)
     }
@@ -69,12 +102,15 @@ internal class TrackerJsBridge(
     /** Keeps the Download dock action in sync with YouTube's SPA (pushState) navigation. */
     @JavascriptInterface
     fun onRouteChanged(url: String) {
+        if (!isTrustedPage()) return
         if (url.isNotBlank()) routeCallback(url)
     }
 }
 
 /** Receives playback state from youtube_clean.js (called on the WebView JavaBridge thread). */
-internal class MediaJsBridge {
+internal class MediaJsBridge(
+    private val isTrustedPage: () -> Boolean
+) {
     @JavascriptInterface
     fun onMediaState(
         title: String?,
@@ -87,6 +123,7 @@ internal class MediaJsBridge {
         positionSec: Double,
         isFullscreen: Boolean
     ) {
+        if (!isTrustedPage()) return
         PlaybackCoordinator.onMediaState(
             rawTitle = title,
             rawArtist = artist,
@@ -128,6 +165,8 @@ fun createWutbWebView(
     }
 
     val mainHandler = Handler(Looper.getMainLooper())
+    val currentPageUrl = AtomicReference(initialUrl)
+    val isTrustedPage: () -> Boolean = { isTrustedYouTubeHost(currentPageUrl.get()) }
 
     return object : WebView(context) {
         override fun onWindowVisibilityChanged(visibility: Int) {
@@ -157,10 +196,18 @@ fun createWutbWebView(
         }.onFailure { Log.w(TAG, "CookieManager setup failed", it) }
 
         addJavascriptInterface(
-            TrackerJsBridge(statsStore) { url -> mainHandler.post { onUrlChanged(url) } },
+            TrackerJsBridge(statsStore, isTrustedPage) { url ->
+                mainHandler.post {
+                    val normalized = url.trim()
+                    if (isTrustedYouTubeHost(normalized)) {
+                        currentPageUrl.set(normalized)
+                        onUrlChanged(normalized)
+                    }
+                }
+            },
             "LightWutbTracker"
         )
-        addJavascriptInterface(MediaJsBridge(), "LightWutbMedia")
+        addJavascriptInterface(MediaJsBridge(isTrustedPage), "LightWutbMedia")
 
         val baseUserAgent = settings.userAgentString
         settings.apply {
@@ -227,15 +274,8 @@ fun createWutbWebView(
             override fun onPermissionRequest(request: PermissionRequest?) {
                 val req = request ?: return
                 val wantsAudio = req.resources.any { it == PermissionRequest.RESOURCE_AUDIO_CAPTURE }
-                val origin = req.origin?.toString().orEmpty().lowercase()
-                val trusted = origin.startsWith("https://m.youtube.com") ||
-                    origin.startsWith("https://www.youtube.com") ||
-                    origin.startsWith("https://youtube.com") ||
-                    origin.startsWith("https://music.youtube.com") ||
-                    origin.startsWith("https://accounts.google.com") ||
-                    origin.startsWith("https://www.google.com") ||
-                    origin.startsWith("https://google.com")
-                if (wantsAudio && trusted) {
+                val trusted = wantsAudio && isTrustedPermissionOrigin(req.origin?.toString())
+                if (trusted) {
                     onMicrophonePermissionRequest(req)
                 } else {
                     runCatching { req.deny() }
@@ -245,12 +285,9 @@ fun createWutbWebView(
 
         webViewClient = object : WebViewClient() {
             /**
-             * Cached page URL. Written only on the UI thread from WebView callbacks and read
-             * from the background thread in shouldInterceptRequest — never call `view.url`
-             * there, because WebView getters throw on non-UI threads.
+             * Page URL cache lives in the outer AtomicReference so JS bridges and request
+             * interception can share it without calling WebView getters off the UI thread.
              */
-            @Volatile
-            private var currentPageUrl: String = initialUrl
 
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                 val url = request?.url?.toString().orEmpty()
@@ -267,7 +304,7 @@ fun createWutbWebView(
             private fun updateUrl(url: String?) {
                 if (url.isNullOrBlank()) return
                 if (!url.startsWith("http", ignoreCase = true)) return
-                currentPageUrl = url
+                currentPageUrl.set(url)
                 onUrlChanged(url)
             }
 
@@ -311,7 +348,7 @@ fun createWutbWebView(
                     val req = request ?: return null
                     val url = req.url?.toString() ?: return null
                     val reqType = inferRequestType(url, req.isForMainFrame)
-                    val sourceUrl = currentPageUrl
+                    val sourceUrl = currentPageUrl.get()
 
                     if (AdBlockBridge.shouldBlock(url, sourceUrl, reqType)) {
                         statsStore.recordAdBlocked()
