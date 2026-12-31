@@ -429,10 +429,11 @@ fun LightWutbScreen(
         }
     }
 
-    LaunchedEffect(isForeground, inPipMode, isFullscreenVideo, hasPlayer, isPlayerExpanded, webView) {
+    LaunchedEffect(isForeground, inPipMode, isFullscreenVideo, hasPlayer, isPlayerExpanded, webViewRef) {
+        val browse = webViewRef ?: return@LaunchedEffect
         val browseInactive = hasPlayer && (isPlayerExpanded || inPipMode || isFullscreenVideo || !isForeground)
         runCatching {
-            if (browseInactive) webView.onPause() else webView.onResume()
+            if (browseInactive) browse.onPause() else browse.onResume()
         }
     }
 
