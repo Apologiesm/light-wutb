@@ -333,6 +333,7 @@ fun createWutbWebView(
                 super.onPageStarted(view, url, favicon)
                 if (!url.isNullOrBlank() && url.startsWith("http", ignoreCase = true)) {
                     loadFailedMainFrame = false
+                    retryScheduled = false
                     updateUrl(url)
                 }
                 // Fallback for WebViews where DOCUMENT_START_SCRIPT is unavailable or too late.
@@ -366,6 +367,7 @@ fun createWutbWebView(
                 val targetView = view
                 targetView.postDelayed({
                     retryScheduled = false
+                    if (!loadFailedMainFrame) return@postDelayed
                     try {
                         Log.i(TAG, "Retrying main frame load ($attempt/$MAX_MAIN_FRAME_RETRIES): $failedUrl")
                         targetView.loadUrl(failedUrl)
