@@ -87,5 +87,5 @@ dependencies {
     implementation("androidx.media:media:1.7.1")
     // Stream extraction for the built-in Download action (GPLv3; see README).
     implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.26.5")
-    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.0.4")
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.5")
 }
