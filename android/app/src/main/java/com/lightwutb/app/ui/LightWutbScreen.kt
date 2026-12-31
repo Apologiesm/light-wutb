@@ -116,6 +116,8 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.lightwutb.app.data.AppSettings
 import com.lightwutb.app.data.DailyUsageSnapshot
+import com.lightwutb.app.data.UpdateCheckState
+import com.lightwutb.app.data.UpdateChecker
 import com.lightwutb.app.data.UsageStatsStore
 import com.lightwutb.app.data.WatchMode
 import com.lightwutb.app.download.DownloadKind
@@ -180,6 +182,8 @@ fun LightWutbScreen(
     var currentUrl by remember { mutableStateOf("") }
     var showStatsPanel by remember { mutableStateOf(false) }
     var showDownloadSheet by remember { mutableStateOf(false) }
+    var updateCheckState by remember { mutableStateOf<UpdateCheckState>(UpdateCheckState.Idle) }
+    val currentVersionName = remember(context) { UpdateChecker.installedVersionName(context) }
     var webViewGeneration by remember { mutableIntStateOf(0) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var fullscreenView by remember { mutableStateOf<View?>(null) }
@@ -342,6 +346,39 @@ fun LightWutbScreen(
             storagePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
         } else {
             runEnqueue(option, title)
+        }
+    }
+
+    fun checkForUpdates() {
+        if (updateCheckState is UpdateCheckState.Checking) return
+        updateCheckState = UpdateCheckState.Checking
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { UpdateChecker.check(currentVersionName) }
+            }
+            updateCheckState = result.fold(
+                onSuccess = { info ->
+                    if (info.isUpdateAvailable) {
+                        UpdateCheckState.UpdateAvailable(
+                            currentVersion = currentVersionName,
+                            latestVersion = info.latestVersion,
+                            releaseUrl = info.releaseUrl,
+                            downloadUrl = info.downloadUrl
+                        )
+                    } else {
+                        UpdateCheckState.UpToDate(currentVersionName)
+                    }
+                },
+                onFailure = { t -> UpdateCheckState.Error(UpdateChecker.friendlyError(t)) }
+            )
+        }
+    }
+
+    fun openUpdateLink(url: String) {
+        val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))
+        val opened = runCatching { context.startActivity(intent) }.isSuccess
+        if (!opened) {
+            Toast.makeText(context, "Could not open update link", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -968,6 +1005,8 @@ fun LightWutbScreen(
                     visible = showStatsPanel && dockVisible,
                     stats = stats,
                     backgroundPlay = backgroundPlay,
+                    currentVersionName = currentVersionName,
+                    updateCheckState = updateCheckState,
                     onToggleBackgroundPlay = { enabled ->
                         backgroundPlay = enabled
                         settings.backgroundPlayEnabled = enabled
@@ -983,6 +1022,8 @@ fun LightWutbScreen(
                             Toast.makeText(context, "Could not open app settings", Toast.LENGTH_SHORT).show()
                         }
                     },
+                    onCheckForUpdates = { checkForUpdates() },
+                    onOpenRelease = { url -> openUpdateLink(url) },
                     onDismiss = { showStatsPanel = false },
                     onReset = { statsStore.resetToday() },
                     modifier = Modifier.matchParentSize()
@@ -1578,8 +1619,12 @@ private fun StatsOverlay(
     visible: Boolean,
     stats: DailyUsageSnapshot,
     backgroundPlay: Boolean,
+    currentVersionName: String,
+    updateCheckState: UpdateCheckState,
     onToggleBackgroundPlay: (Boolean) -> Unit,
     onOpenBatterySettings: () -> Unit,
+    onCheckForUpdates: () -> Unit,
+    onOpenRelease: (String) -> Unit,
     onDismiss: () -> Unit,
     onReset: () -> Unit,
     modifier: Modifier = Modifier
@@ -1814,6 +1859,62 @@ private fun StatsOverlay(
                     }
                     Spacer(modifier = Modifier.width(16.dp))
                     PressableTextAction(label = "Open settings", onClick = onOpenBatterySettings, color = TextPrimary)
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+                HorizontalDivider(color = Hairline, thickness = 1.dp)
+                Spacer(modifier = Modifier.height(14.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "App update",
+                            color = TextPrimary,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.W400
+                        )
+                        Spacer(modifier = Modifier.height(3.dp))
+                        Text(
+                            text = when (updateCheckState) {
+                                is UpdateCheckState.Idle -> "Version $currentVersionName"
+                                is UpdateCheckState.Checking -> "Version $currentVersionName · Checking for updates"
+                                is UpdateCheckState.UpToDate -> "Version $currentVersionName · Up to date"
+                                is UpdateCheckState.UpdateAvailable -> "Version $currentVersionName · Update available: ${updateCheckState.latestVersion}"
+                                is UpdateCheckState.Error -> updateCheckState.message
+                            },
+                            color = TextSecondary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.W400
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(16.dp))
+                    when (val state = updateCheckState) {
+                        is UpdateCheckState.UpdateAvailable -> {
+                            PressableTextAction(
+                                label = "Open release",
+                                onClick = { onOpenRelease(state.downloadUrl ?: state.releaseUrl) },
+                                color = TextPrimary
+                            )
+                        }
+                        is UpdateCheckState.Checking -> {
+                            Text(
+                                text = "Checking",
+                                color = TextTertiary,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.W400
+                            )
+                        }
+                        else -> {
+                            PressableTextAction(
+                                label = "Check for updates",
+                                onClick = onCheckForUpdates,
+                                color = TextPrimary
+                            )
+                        }
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(16.dp))
@@ -2209,7 +2310,7 @@ private fun DownloadOverlay(
                         if (audioOption != null) {
                             if (videoOptions.isNotEmpty()) Spacer(modifier = Modifier.height(14.dp))
                             Text(
-                                text = "Audio",
+                                text = "Audio only",
                                 color = TextTertiary,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.W500,

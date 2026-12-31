@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.util.Log
+import kotlinx.coroutines.CancellationException
 import org.schabi.newpipe.extractor.MediaFormat
 import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.extractor.downloader.Downloader
@@ -276,7 +277,7 @@ object MediaDownloader {
                 kind = DownloadKind.AUDIO,
                 label = "Audio only · ${format.name.uppercase(Locale.US)}" + if (kbps > 0) " $kbps kbps" else "",
                 detail = buildString {
-                    append("Audio only")
+                    append("Audio only, no video")
                     if (size > 0L) append(" · ").append(formatBytes(size))
                 },
                 url = stream.content.orEmpty(),
@@ -367,18 +368,74 @@ object MediaDownloader {
     }
 
     fun friendlyError(t: Throwable): String {
-        val raw = t.message.orEmpty().replace('\n', ' ').trim()
+        if (t is CancellationException) throw t
+        val root = generateSequence(t) { it.cause }.lastOrNull() ?: t
+        val raw = generateSequence(t) { it.cause }
+            .joinToString(" ") { it.message.orEmpty() }
+            .replace('\n', ' ')
+            .trim()
+        val lower = raw.lowercase(Locale.US)
+        val type = root::class.java.simpleName.lowercase(Locale.US)
+
         return when {
-            raw.contains("recaptcha", ignoreCase = true) ||
-                raw.contains("not a bot", ignoreCase = true) ||
-                raw.contains("Sign in to confirm", ignoreCase = true) ->
+            root is java.net.UnknownHostException ||
+                root is java.net.NoRouteToHostException ||
+                root is java.net.ConnectException ||
+                lower.contains("unable to resolve host") ||
+                lower.contains("no address associated with hostname") ->
+                "No internet connection. Check your connection and try again."
+
+            root is java.net.SocketTimeoutException || lower.contains("timed out") ->
+                "The connection took too long. Check your connection and try again."
+
+            root is ReCaptchaException ||
+                lower.contains("recaptcha") ||
+                lower.contains("not a bot") ||
+                lower.contains("sign in to confirm") ->
                 "YouTube asked for a quick check. Play the video for a moment, then try again."
-            t is java.net.UnknownHostException ||
-                t is java.net.ConnectException ||
-                t is java.net.SocketTimeoutException ->
-                "Network error while reading video info. Check your connection and try again."
-            raw.isNotBlank() -> "Could not read streams: ${raw.take(130)}"
-            else -> "Could not read streams for this video. Try again."
+
+            lower.contains("age") && (lower.contains("confirm") || lower.contains("restricted") || lower.contains("verification")) ||
+                (type.contains("age") && type.contains("restrict")) ->
+                "This video needs age confirmation and can't be downloaded here."
+
+            type.contains("georestriction") || lower.contains("not available in your country") || lower.contains("geo restricted") ->
+                "This video is not available in your region."
+
+            type.contains("paid") || type.contains("premium") || lower.contains("paid content") ->
+                "This video needs a paid membership and can't be downloaded."
+
+            type.contains("private") || lower.contains("private video") ->
+                "This video is private and can't be downloaded."
+
+            type.contains("sign") && type.contains("in") ->
+                "This video needs sign-in confirmation and can't be downloaded."
+
+            lower.contains("copyright") ->
+                "This video is blocked by copyright and can't be downloaded."
+
+            lower.contains("drm") || type.contains("drm") ->
+                "This video is protected and can't be downloaded."
+
+            root is java.io.IOException && (lower.contains("403") || lower.contains("forbidden")) ->
+                "The media link was blocked. Try again, or try a different format."
+
+            lower.contains("429") || lower.contains("too many requests") ->
+                "YouTube is rate limiting requests right now. Try again later."
+
+            type.contains("playlist") ->
+                "This playlist could not be loaded. Try again."
+
+            type.contains("extract") || type.contains("parsing") || lower.contains("could not extract") || lower.contains("parser") ->
+                "This video could not be read right now. Try again later."
+
+            lower.contains("unsupported") || type.contains("unsupported") ->
+                "This format is not supported for download."
+
+            type.contains("unavailable") || lower.contains("unavailable") || lower.contains("not available") ->
+                "This video is not available for download."
+
+            else ->
+                "This media could not be downloaded right now. Try again later."
         }
     }
 
