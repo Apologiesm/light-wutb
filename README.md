@@ -18,7 +18,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/Android-8.0%2B%20(API%2026)-3DDC84?logo=android&logoColor=white" alt="Android 8.0+" />
   <img src="https://img.shields.io/badge/Target-API%2035-2ea44f" alt="Target API 35" />
-  <img src="https://img.shields.io/badge/Version-1.1.1-93A6C0" alt="Version 1.1.1" />
+  <img src="https://img.shields.io/badge/Version-1.0.0-93A6C0" alt="Version 1.0.0" />
   <img src="https://img.shields.io/badge/License-GPL--3.0-blue" alt="License GPL-3.0" />
 </p>
 
@@ -28,7 +28,7 @@
 
 Light Wutb is a small Android client for YouTube and YouTube Music built with Kotlin, Jetpack Compose, and the system WebView. It focuses on a clean matte interface, native ad/tracker blocking, practical playback controls, and a download flow that stays on-device.
 
-> **Project status:** v1.1.1 is the current release. CI builds, verifies 4 ABIs, and runs an API 35 emulator smoke test on every push to `main`; real-device behavior can still vary by OEM, Android version, and WebView build.
+> **Project status:** v1.0.0 is the current release. CI builds, verifies 4 ABIs, and runs an API 35 emulator smoke test on every push to `main`; real-device behavior can still vary by OEM, Android version, and WebView build.
 
 ## Preview
 
@@ -63,7 +63,7 @@ Light Wutb is a small Android client for YouTube and YouTube Music built with Ko
 
 ## Download
 
-Download APKs from the **[Releases page](https://github.com/Apologiesm/light-wutb/releases)**. The latest release is **v1.1.1**. Each release includes per-ABI APKs, a universal APK, and `SHA256SUMS.txt`.
+Download APKs from the **[Releases page](https://github.com/Apologiesm/light-wutb/releases)**. The latest release is **v1.0.0**. Each release includes per-ABI APKs, a universal APK, and `SHA256SUMS.txt`.
 
 ### Which APK should I install?
 
