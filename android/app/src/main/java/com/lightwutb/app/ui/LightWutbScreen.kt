@@ -141,6 +141,10 @@ private val DockHeight = 64.dp
 
 private enum class MiniPlayerAnchor { Expanded, Minimized, Dismissed }
 
+private fun isMusicHostUrl(url: String): Boolean {
+    return url.trim().lowercase().startsWith("https://music.youtube.com")
+}
+
 private fun isWatchLikeUrl(url: String): Boolean {
     val u = url.trim()
     if (u.isBlank()) return false
@@ -569,14 +573,14 @@ fun LightWutbScreen(
                 val previousUrl = currentUrl
                 currentUrl = url
                 scrollChromeVisible.value = true
-                if (isWatchLikeUrl(url)) {
+                if (isWatchLikeUrl(url) && !isMusicHostUrl(url)) {
                     // SPA navigation to watch/shorts: route to player and keep browse on feed.
                     // cameFromNonWatch distinguishes a fresh tap from a goBack() history bounce.
                     val cameFromNonWatch = !isWatchLikeUrl(previousUrl)
                     if (url != previousUrl || cameFromNonWatch) {
                         browseNavInterceptor.intercept?.invoke(url, cameFromNonWatch)
                     }
-                } else if (url.isNotBlank()) {
+                } else if (!isWatchLikeUrl(url) && url.isNotBlank()) {
                     lastBrowseNonWatchUrl = url
                 }
             },
@@ -674,7 +678,7 @@ fun LightWutbScreen(
     }
 
     browseNavInterceptor.intercept = intercept@{ url, userInitiated ->
-        if (!isWatchLikeUrl(url)) return@intercept false
+        if (!isWatchLikeUrl(url) || isMusicHostUrl(url)) return@intercept false
         val sameAsPlayer = hasPlayer && (url == playerCurrentUrl || url == lastRoutedWatchUrl)
         val shouldRouteToPlayer = when {
             sameAsPlayer -> false
@@ -1455,12 +1459,14 @@ private fun BottomDock(
             muted = !downloadReady && !downloadActive,
             modifier = Modifier.weight(1f)
         )
-        DockIconButton(
-            icon = Icons.Outlined.PictureInPictureAlt,
-            label = "Picture in picture",
-            onClick = onPip,
-            modifier = Modifier.weight(1f)
-        )
+        if (mode != WatchMode.MUSIC) {
+            DockIconButton(
+                icon = Icons.Outlined.PictureInPictureAlt,
+                label = "Picture in picture",
+                onClick = onPip,
+                modifier = Modifier.weight(1f)
+            )
+        }
         StatsDockButton(
             active = statsActive,
             onClick = onToggleStats,
