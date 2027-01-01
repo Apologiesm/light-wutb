@@ -23,7 +23,8 @@ data class VideoPlaybackState(
     val width: Int = 0,
     val height: Int = 0,
     val positionSec: Double = 0.0,
-    val isFullscreen: Boolean = false
+    val isFullscreen: Boolean = false,
+    val isMusic: Boolean = false
 )
 
 /**
@@ -63,6 +64,7 @@ object PlaybackCoordinator {
     private var videoHeight = 0
     private var positionSec = 0.0
     private var isFullscreen = false
+    private var isMusic = false
     private var serviceStarted = false
     private var suppressedUntilNextPlay = false
     private var userExplicitlyPaused = false
@@ -113,7 +115,8 @@ object PlaybackCoordinator {
         width: Int = 0,
         height: Int = 0,
         positionSeconds: Double = 0.0,
-        fullscreen: Boolean = false
+        fullscreen: Boolean = false,
+        music: Boolean = false
     ) {
         val cleanTitle = rawTitle?.replace('\n', ' ')?.trim().orEmpty()
         val cleanArtist = rawArtist?.replace('\n', ' ')?.trim().orEmpty()
@@ -132,7 +135,8 @@ object PlaybackCoordinator {
                 width.coerceAtLeast(0),
                 height.coerceAtLeast(0),
                 positionSeconds.coerceAtLeast(0.0),
-                fullscreen
+                fullscreen,
+                music
             )
         }
     }
@@ -146,7 +150,8 @@ object PlaybackCoordinator {
         width: Int,
         height: Int,
         positionSeconds: Double,
-        fullscreen: Boolean
+        fullscreen: Boolean,
+        music: Boolean
     ) {
         val ctx = appContext ?: return
         val titleChanged = newTitle.isNotBlank() && newTitle != title
@@ -164,6 +169,7 @@ object PlaybackCoordinator {
         videoHeight = if (present) height else 0
         positionSec = if (present) positionSeconds else 0.0
         isFullscreen = present && fullscreen
+        isMusic = present && music
 
         if (wasPlaying != isPlaying) {
             Log.i(
@@ -371,6 +377,7 @@ object PlaybackCoordinator {
             videoHeight = 0
             positionSec = 0.0
             isFullscreen = false
+            isMusic = false
             stopService(ctx)
             videoStateListener?.invoke(currentVideoState())
         }
@@ -382,6 +389,7 @@ object PlaybackCoordinator {
             hasMedia = false
             isPlaying = false
             suppressedUntilNextPlay = false
+            isMusic = false
             dispatchToWeb("pause")
             appContext?.let { stopService(it) }
             videoStateListener?.invoke(currentVideoState())
@@ -423,7 +431,8 @@ object PlaybackCoordinator {
         width = videoWidth,
         height = videoHeight,
         positionSec = positionSec,
-        isFullscreen = isFullscreen
+        isFullscreen = isFullscreen,
+        isMusic = isMusic
     )
 
     internal fun onServiceDestroyed() {

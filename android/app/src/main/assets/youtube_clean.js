@@ -259,8 +259,13 @@
         if (!bridge) return;
         const path = location.pathname;
         const onWatch = path === '/watch' || path.indexOf('/shorts/') === 0;
+        const musicHost = isMusicHost();
         const video = primaryVideo();
-        const hasMedia = !!(onWatch && video);
+        const hasLoadedMedia = !!(video && (
+          (!video.paused && !video.ended) ||
+          video.currentTime > 0
+        ));
+        const hasMedia = !!(video && (onWatch || (musicHost && hasLoadedMedia)));
         const isPlaying = !!(hasMedia && !video.paused && !video.ended);
         const title = hasMedia ? currentMediaTitle() : '';
         const artist = hasMedia ? currentMediaArtist() : '';
@@ -272,7 +277,7 @@
         const signature = (hasMedia ? '1' : '0') + '|' + (isPlaying ? '1' : '0') + '|' + vw + 'x' + vh + '|' + (fs ? '1' : '0') + '|' + title + '|' + artist + '|' + artwork;
         if (!force && signature === media.signature) return;
         media.signature = signature;
-        bridge.onMediaState(title, artist, artwork, isPlaying, hasMedia, vw, vh, pos, fs);
+        bridge.onMediaState(title, artist, artwork, isPlaying, hasMedia, vw, vh, pos, fs, musicHost);
       } catch (_) {}
     }
 

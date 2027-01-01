@@ -122,7 +122,8 @@ internal class MediaJsBridge(
         videoWidth: Int,
         videoHeight: Int,
         positionSec: Double,
-        isFullscreen: Boolean
+        isFullscreen: Boolean,
+        isMusic: Boolean
     ) {
         if (!isTrustedPage()) return
         PlaybackCoordinator.onMediaState(
@@ -135,7 +136,8 @@ internal class MediaJsBridge(
             width = videoWidth,
             height = videoHeight,
             positionSeconds = positionSec,
-            fullscreen = isFullscreen
+            fullscreen = isFullscreen,
+            music = isMusic
         )
     }
 }

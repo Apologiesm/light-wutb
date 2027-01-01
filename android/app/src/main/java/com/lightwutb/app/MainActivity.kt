@@ -182,10 +182,13 @@ class MainActivity : ComponentActivity() {
             PIP_TAG,
             "onUserLeaveHint() sdk=${Build.VERSION.SDK_INT} isPip=$isInPictureInPictureMode " +
                 "pipEnterRequested=$pipEnterRequested hasMedia=${state.hasMedia} isPlaying=${state.isPlaying} " +
-                "position=${state.positionSec} userPaused=$userPaused recentlyPlaying=$recentlyPlaying " +
-                "bgPlay=${AppSettings.isBackgroundPlayEnabled(this)}"
+                "isMusic=${state.isMusic} position=${state.positionSec} userPaused=$userPaused " +
+                "recentlyPlaying=$recentlyPlaying bgPlay=${AppSettings.isBackgroundPlayEnabled(this)}"
         )
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        // Music should keep playing as background audio (notification/shade controls),
+        // not enter system Picture-in-Picture on Home.
+        if (state.isMusic) return
 
         // Enter PiP when media is playing, or when it looks like playback was active but got
         // paused by a visibility transition (not by the user). Never fight an explicit user pause.
@@ -327,6 +330,10 @@ class MainActivity : ComponentActivity() {
     private fun enterVideoPip() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val state = PlaybackCoordinator.currentVideoState()
+        if (state.isMusic) {
+            Log.i(PIP_TAG, "enterVideoPip() ignored for music playback")
+            return
+        }
         wasPlayingBeforePip = state.hasMedia && state.isPlaying
         Log.i(
             PIP_TAG,
@@ -348,6 +355,7 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         if (isInPictureInPictureMode) return
         val state = PlaybackCoordinator.currentVideoState()
+        if (state.isMusic) return
         val userPaused = PlaybackCoordinator.isUserExplicitlyPaused()
         val recentlyPlaying = wasRecentlyPlaying()
         val looksLikeActivePlayback =
@@ -389,7 +397,8 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val userPaused = PlaybackCoordinator.isUserExplicitlyPaused()
             val recentlyPlaying = wasRecentlyPlaying(6_000L)
-            val autoEnter = state.hasMedia && (state.isPlaying || (!userPaused && recentlyPlaying))
+            val autoEnter = state.hasMedia && !state.isMusic &&
+                (state.isPlaying || (!userPaused && recentlyPlaying))
             builder.setAutoEnterEnabled(autoEnter)
             builder.setSeamlessResizeEnabled(true)
         }
