@@ -84,7 +84,7 @@ dependencies {
     implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.webkit:webkit:1.12.1")
     // MediaSessionCompat + MediaStyle notification for background audio controls.
-    implementation("androidx.media:media:1.7.1")
+    implementation("androidx.media:media:1.8.0")
     // Stream extraction for the built-in Download action (GPLv3; see README).
     implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.26.5")
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.0.4")
